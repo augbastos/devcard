@@ -1,4 +1,3 @@
-# CI profile: public
 name: CI
 
 # The product's own CI: the Python hook, installer and devcard package, and the
