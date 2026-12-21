@@ -258,7 +258,7 @@ class TestAttributionAndMigration(LocalDatabaseCase):
 
     def test_git_entrypoint_attributes_all_rows(self):
         self.set_mode("git")
-        with mock.patch.object(githook, "_git", return_value=SimpleNamespace(returncode=0, stdout=self.base)), \
+        with mock.patch.object(githook, "_git", return_value=SimpleNamespace(returncode=0, stdout=os.fsencode(self.base))), \
                 mock.patch.object(githook, "head_parents", return_value=[]), \
                 mock.patch.object(githook, "collect", return_value=({"Python": (3, 1)}, {"Python": 9})), \
                 mock.patch.object(lib, "sync_pending"):
