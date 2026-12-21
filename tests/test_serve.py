@@ -290,6 +290,7 @@ class ServerTest(TempDirTest):
             self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
             self.assertNotIn("Access-Control-Allow-Origin", headers)
         for path in ("/../devcard/serve.py", "/%2e%2e/serve.py", "/.env", "/api/nope"):
             self.assertEqual(self.request(path)[0], 404)

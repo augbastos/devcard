@@ -418,10 +418,10 @@ def main(argv=None):
         print(f"  warning: smoke test failed ({detail}) — a new secret can take a few seconds; re-run if it persists")
 
     print("\n" + "=" * 62)
-    print("  Your card is live:")
-    print(f"    {worker_url}/svg?user={username}")
-    print("\n  Embed it anywhere:")
-    print(f'    <img src="{worker_url}/svg?user={username}" alt="devcard" />')
+    print("  Your Worker stores this machine's events. It no longer draws the card:")
+    print(f"  until it retires, /svg redirects to the card published in {username}/{username}.")
+    print("\n  Publish that card and get its README embed with:")
+    print("    pipx install git+https://github.com/augbastos/devcard && devcard init")
     print("=" * 62)
     return 0
 

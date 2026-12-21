@@ -74,6 +74,7 @@ More in [docs/customizing.md](../docs/customizing.md).
 
 ## Embedding the card
 
-```html
-<img src="https://<your-worker-url>/svg?user=<you>" alt="devcard" />
-```
+The Worker no longer draws the card. `/svg` redirects to `card.svg` (or
+`card-dark.svg` for `?theme=dark`) in the `devcard-data` branch of the
+`GITHUB_USERNAME` profile repository until 2027-01-14, and answers 410 after
+that. Publish and embed the card with [`devcard init`](../docs/serverless.md).

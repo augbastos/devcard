@@ -42,10 +42,11 @@ export default {
       }
       // Use the existing own-property resolver; unknown themes use the light card.
       const file = themeName(url.searchParams.get("theme")) === "dark" ? "card-dark.svg" : "card.svg";
+      const owner = env.GITHUB_USERNAME;
       return new Response(null, {
         status: 301,
         headers: {
-          Location: `https://raw.githubusercontent.com/augbastos/augbastos/devcard-data/${file}`,
+          Location: `https://raw.githubusercontent.com/${owner}/${owner}/devcard-data/${file}`,
           "Cache-Control": "public, max-age=3600",
         },
       });

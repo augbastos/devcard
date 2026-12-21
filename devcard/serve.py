@@ -211,6 +211,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if content_type.startswith("image/svg+xml"):
             # The existing renderer uses embedded CSS. Permit it only in the
             # SVG document, which cannot execute scripts or fetch anything.

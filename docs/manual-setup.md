@@ -101,12 +101,12 @@ Add to `~/.claude/settings.json` (adjust both paths to your machine):
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|Bash",
+        "matcher": "Edit|Write|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
             "command": "python /path/to/devcard/hook/devcard_capture.py",
-            "timeout": 3000
+            "timeout": 15
           }
         ]
       }
@@ -121,8 +121,9 @@ And record the capture mode, so the git hook stays quiet on this machine:
 echo claude > ~/.claude/devcard/mode
 ```
 
-Restart Claude Code, write some code, and open
-`https://<your-worker-url>/svg?user=<you>`. That's your card.
+Restart Claude Code and write some code: the Worker now stores its events. The
+Worker no longer draws the card. Until it retires, `/svg` redirects to the one
+that [`devcard init`](serverless.md) publishes in your profile repository.
 
 ## Installing the git hook
 
