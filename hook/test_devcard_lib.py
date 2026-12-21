@@ -107,6 +107,10 @@ class TestParseEvent(unittest.TestCase):
         }
         self.assertIsNone(lib.parse_event(payload))
 
+    def test_a_commit_through_the_powershell_tool_counts(self):
+        payload = {"tool_name": "PowerShell", "tool_input": {"command": "git commit -m 'x'"}, "cwd": "/repo"}
+        self.assertEqual(lib.parse_event(payload)["event_type"], "commit")
+
     def test_edit_counts_both_sides(self):
         payload = {
             "tool_name": "Edit",
@@ -159,6 +163,7 @@ class TestCountsAsCommit(unittest.TestCase):
     def test_amend_does_not_count(self):
         # rewrites a commit that was already counted
         self.assertFalse(lib.counts_as_commit('git commit --amend -m "x"'))
+        self.assertTrue(lib.counts_as_commit('git commit --amend --no-edit && git commit -m "x"'))
 
     def test_quoted_mention_does_not_count(self):
         self.assertFalse(lib.counts_as_commit('git log --grep="git commit"'))
@@ -274,8 +279,9 @@ class TestSendToWorker(unittest.TestCase):
         # documented starting point for debugging a silent hook.
         with mock.patch("urllib.request.urlopen", side_effect=OSError("boom")), \
                 mock.patch.object(lib, "log_error") as logged:
-            ok = lib.send_to_worker([{"id": 1}], 3, url="https://example.test/ingest", token="tok")
-        self.assertFalse(ok)
+            for _ in range(2):  # an outage is one line an hour, not one per attempt
+                ok = lib.send_to_worker([{"id": 1}], 3, url="https://example.test/ingest", token="tok")
+                self.assertFalse(ok)
         logged.assert_called_once()
 
 

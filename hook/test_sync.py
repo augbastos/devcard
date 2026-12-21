@@ -300,7 +300,9 @@ class TestSyncPayloadPrivacy(unittest.TestCase):
 
     def test_a_failure_is_logged_without_the_token(self):
         logged = []
-        with mock.patch.object(lib, "log_error", side_effect=lambda m: logged.append(m)), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(lib, "ERROR_LOG_PATH", os.path.join(tmp, "errors.log")), \
+                mock.patch.object(lib, "log_error", side_effect=lambda m: logged.append(m)), \
                 mock.patch("urllib.request.urlopen", side_effect=OSError("connection refused")):
             lib.send_to_worker([{"id": 1}], 1, url="https://example.test/ingest",
                                token="s3cret-token", source="abcdef01")

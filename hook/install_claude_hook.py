@@ -9,12 +9,29 @@ import os
 import shutil
 
 
+MATCHER = "Edit|Write|Bash|PowerShell"
+TIMEOUT = 15  # seconds: a cold Python start plus SQLite's 5 s wait for a lock
+# What earlier versions registered: 3000 was meant as milliseconds.
+OLD_MATCHER, OLD_TIMEOUT = "Edit|Write|Bash", 3000
+
+
 def write_atomic(path, text):
-    """Replace a file in one step, so a crash cannot leave it half-written."""
+    """Replace a file in one step, so a crash cannot leave it half-written.
+
+    A symlinked file stays a symlink, and the new file keeps the old one's
+    permissions: settings.json can hold secrets in `env`.
+    """
+    path = os.path.realpath(path)
     tmp = f"{path}.devcard-tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        if os.path.exists(path):
+            shutil.copymode(path, tmp)
         f.write(text)
     os.replace(tmp, path)
+
+
+def write_settings(path, settings):
+    write_atomic(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 
 
 def register_claude_hook(settings_path, command):
@@ -22,7 +39,8 @@ def register_claude_hook(settings_path, command):
 
     Updating in place matters on a re-run from a different place — a moved
     clone, a new Python: leaving the old entry would keep calling a path that
-    no longer exists, and the hook fails silently by design.
+    no longer exists, and the hook fails silently by design. The defaults of an
+    earlier version are upgraded too; anything the user changed is kept.
     """
     settings = {}
     if os.path.exists(settings_path):
@@ -35,20 +53,24 @@ def register_claude_hook(settings_path, command):
         with open(settings_path, encoding="utf-8") as f:
             settings = json.load(f)
 
-    post = settings.setdefault("hooks", {}).setdefault("PostToolUse", [])
-    ours = [hook for entry in post for hook in entry.get("hooks", []) if "devcard_capture" in str(hook.get("command", ""))]
-    if ours:
-        if all(hook.get("command") == command for hook in ours):
-            return "unchanged"
+    hooks = settings["hooks"] = settings.get("hooks") or {}
+    post = hooks["PostToolUse"] = hooks.get("PostToolUse") or []
+    before = json.dumps(post)
+    status = "registered"
+    for entry in post:
+        ours = [hook for hook in entry.get("hooks", []) if "devcard_capture" in str(hook.get("command", ""))]
         for hook in ours:
+            status = "updated"
             hook["command"] = command
-        status = "updated"
-    else:
-        post.append({
-            "matcher": "Edit|Write|Bash",
-            "hooks": [{"type": "command", "command": command, "timeout": 3000}],
-        })
-        status = "registered"
+            if hook.get("timeout") == OLD_TIMEOUT:
+                hook["timeout"] = TIMEOUT
+        # A matcher shared with someone else's hook is not ours to widen.
+        if ours and ours == entry.get("hooks") and entry.get("matcher") == OLD_MATCHER:
+            entry["matcher"] = MATCHER
+    if status == "registered":
+        post.append({"matcher": MATCHER, "hooks": [{"type": "command", "command": command, "timeout": TIMEOUT}]})
+    elif json.dumps(post) == before:
+        return "unchanged"
     os.makedirs(os.path.dirname(settings_path), exist_ok=True)
-    write_atomic(settings_path, json.dumps(settings, indent=2) + "\n")
+    write_settings(settings_path, settings)
     return status
