@@ -247,23 +247,21 @@ class ScanTests(unittest.TestCase):
             self.scan([codex_path], "codex")
         self.assertEqual({row.model_family for row in self.rows()}, {"unknown"})
         before = [total(self.rows(), name) for name in usage.TOKEN_FIELDS]
-        old_fingerprint = self.conn.execute(
-            "SELECT value FROM usage_meta WHERE key='model_table_fingerprint'").fetchone()
-        self.assertIsNotNone(old_fingerprint)
+        fingerprints = "SELECT DISTINCT value FROM usage_meta WHERE key GLOB 'model_file:*'"
+        (old_fingerprint,), = self.conn.execute(fingerprints).fetchall()
         claude_report = self.scan([claude_path, unknown_path])
         self.assertEqual(claude_report.lines, 3)
         self.assertEqual({row.model_family for row in self.rows() if row.agent == "claude"}, {"claude-opus", "unknown"})
-        # Updating a shared fingerprint must leave the other root/agent pending.
+        # Replaying one root/agent must leave the other one pending.
         codex_report = self.scan([codex_path], "codex")
         self.assertEqual(codex_report.lines, 3)
         self.assertEqual({row.model_family for row in self.rows() if row.agent == "codex"}, {"gpt"})
         self.assertEqual(before, [total(self.rows(), name) for name in usage.TOKEN_FIELDS])
         self.assertEqual(self.count_calls(), 4)
         self.assertEqual({row[0] for row in self.conn.execute("SELECT generation FROM usage_files")}, {1})
-        new_fingerprint = self.conn.execute(
-            "SELECT value FROM usage_meta WHERE key='model_table_fingerprint'").fetchone()
+        (new_fingerprint,), = self.conn.execute(fingerprints).fetchall()
         self.assertNotEqual(old_fingerprint, new_fingerprint)
-        self.assertEqual(len(new_fingerprint[0]), 64)
+        self.assertEqual(len(new_fingerprint), 64)
         self.assertTrue(all(row.estimated_cost_usd is None for row in self.rows()))
         models = {row[0] for row in self.conn.execute("SELECT model FROM usage_calls")}
         self.assertEqual(models, {None, "claude-opus-5-5", "gpt-6.1-sol"})
@@ -655,10 +653,112 @@ class ScanTests(unittest.TestCase):
             yield from original(source, **kwargs)
             source.write_bytes(b"")
         with mock.patch.object(usage, "iter_jsonl", side_effect=truncate_after_read):
-            with self.assertRaisesRegex(usage.UsageDataError, "source_changed_during_scan"):
-                self.scan([path])
+            self.assertIn("source_changed_during_scan", self.scan([path]).diagnostics)
         self.assertEqual(self.conn.execute("SELECT offset FROM usage_files").fetchone()[0], offset)
         self.assertEqual(usage.export_usage(self.rows()), before)
+
+    def test_capture_can_write_while_transcripts_are_read(self):
+        # The capture hook shares this database. A scan that held the write
+        # lock from start to finish made every edit of the meantime fail with
+        # "database is locked".
+        paths = [self.write(f"{name}.jsonl", [claude(name, name)]) for name in ("one", "two", "three")]
+        database = self.root / "events.db"
+        conn, capture = sqlite3.connect(database), sqlite3.connect(database, timeout=0)
+        self.addCleanup(conn.close)
+        self.addCleanup(capture.close)
+        capture.execute("CREATE TABLE events (value INTEGER)")
+        capture.commit()
+        original = usage.iter_jsonl
+
+        def capture_while_reading(source, **kwargs):
+            for located in original(source, **kwargs):
+                capture.execute("INSERT INTO events VALUES (1)")
+                capture.commit()
+                yield located
+
+        with mock.patch.object(usage, "iter_jsonl", side_effect=capture_while_reading):
+            self.assertEqual(usage.scan_usage(paths, conn, agent="claude").lines, 3)
+        self.assertEqual(capture.execute("SELECT count(*) FROM events").fetchone(), (3,))
+        self.assertEqual(capture.execute("SELECT count(*) FROM usage_calls").fetchone(), (3,))
+
+    def test_unchanged_files_are_neither_opened_nor_rewritten(self):
+        paths = [self.write("one.jsonl", [claude()]), self.write("two.jsonl", [claude("two", "two")])]
+        self.scan(paths)
+        self.conn.commit()
+        before = self.conn.total_changes
+        with mock.patch.object(Path, "open", side_effect=AssertionError("must_not_read")):
+            report = self.scan(paths, prices=usage.PriceTable("synthetic", {}, {}))
+        self.assertEqual((report.files, report.lines), (2, 0))
+        self.assertEqual(self.conn.total_changes, before)
+
+    def test_one_unreadable_or_failing_file_keeps_the_others(self):
+        paths = [self.write(f"{name}.jsonl", [claude(name, name)]) for name in ("a", "b", "c")]
+        original = usage.iter_jsonl
+
+        def unreadable(source, **kwargs):
+            if source.name == "b.jsonl":
+                raise PermissionError(13, "synthetic")
+            return original(source, **kwargs)
+
+        with mock.patch.object(usage, "iter_jsonl", side_effect=unreadable):
+            report = self.scan(paths)
+        self.assertEqual(report.diagnostics, {"source_unavailable": 1})
+        self.assertEqual(self.count_calls(), 2)
+        self.assertEqual(self.scan(paths).lines, 1)
+        self.assertEqual(self.count_calls(), 3)
+
+    def test_batch_size_changes_neither_totals_nor_cursors(self):
+        claude_path = self.write("claude.jsonl", [claude(str(n), str(n)) for n in range(5)])
+        codex_path = self.write("codex.jsonl", [session(), context(), snapshot(tokens(), last=tokens()),
+                                                snapshot(tokens(150, 20, 30))])
+        dumps = []
+        for size in (usage.BATCH_BYTES, 1):
+            conn = sqlite3.connect(":memory:")
+            self.addCleanup(conn.close)
+            usage.ensure_usage_schema(conn)
+            conn.execute("UPDATE usage_meta SET value=? WHERE key='salt'", ("0" * 64,))
+            with mock.patch.object(usage, "BATCH_BYTES", size):
+                usage.scan_usage([claude_path], conn, agent="claude")
+                usage.scan_usage([codex_path], conn, agent="codex")
+            dumps.append("\n".join(conn.iterdump()))
+        self.assertEqual(*dumps)
+
+    def test_interrupted_first_read_resumes_and_interrupted_model_replay_restarts(self):
+        path = self.write("long.jsonl", [claude(str(n), str(n), model="claude-opus-5") for n in range(4)])
+        original, stored = usage._store_call, []
+
+        def fail_on_third(*args):
+            if len(stored) == 2:
+                raise sqlite3.OperationalError("synthetic_interruption")
+            stored.append(original(*args))
+            return stored[-1]
+
+        def interrupted():
+            stored.clear()
+            with mock.patch.object(usage, "_store_call", side_effect=fail_on_third), \
+                    mock.patch.object(usage, "BATCH_BYTES", 1), self.assertRaises(sqlite3.OperationalError):
+                self.scan([path])
+
+        old_models = {model: family for model, family in usage._MODELS.items() if model != "claude-opus-5"}
+        with mock.patch.object(usage, "_MODELS", old_models):
+            interrupted()
+            self.assertEqual(self.count_calls(), 2)
+            self.assertEqual(self.scan([path]).lines, 2)
+        interrupted()
+        self.assertEqual(self.scan([path]).lines, 4)
+        self.assertEqual({row.model_family for row in self.rows()}, {"claude-opus"})
+        self.assertEqual(self.count_calls(), 4)
+
+    def test_model_replay_reports_no_gap_the_transcript_does_not_have(self):
+        # One message grows over several lines; its model was unknown at first.
+        path = self.write("replay.jsonl", [
+            claude(output=1, model="claude-opus-5"),
+            claude(output=20, model="claude-opus-5", timestamp="2026-10-13T12:01:00Z")])
+        with mock.patch.object(usage, "_MODELS", {k: v for k, v in usage._MODELS.items() if k != "claude-opus-5"}):
+            self.scan([path])
+        report = self.scan([path])
+        self.assertEqual((report.lines, report.diagnostics, report.incomplete), (2, {}, False))
+        self.assertEqual(self.rows()[0].output_tokens, 20)
 
     def test_schema_and_scan_preserve_caller_transaction(self):
         self.conn.execute("CREATE TABLE existing_events (value INTEGER)")
@@ -697,12 +797,18 @@ class ScanTests(unittest.TestCase):
         dump = "\n".join(self.conn.iterdump()).encode()
         self.assertNotIn(b"private-model-sentinel", dump)
 
-    def test_timezone_explicit_uniform_and_change_rejected(self):
+    def test_timezone_is_explicit_and_a_change_rebuckets_stored_calls(self):
         path = self.write("timezone.jsonl", [claude(timestamp="2026-10-13T23:30:00Z")])
         self.scan([path], tz=timezone(timedelta(hours=2)))
         self.assertEqual(self.rows()[0].date, "2026-10-14")
-        with self.assertRaisesRegex(ValueError, "usage_timezone_changed"):
-            self.scan([path], tz=timezone.utc)
+        kept = self.write("kept.jsonl", [claude("kept", "kept", timestamp="2026-10-13T12:00:00Z")])
+        self.scan([kept], tz=timezone(timedelta(hours=2)))
+        path.unlink()  # A removed transcript keeps its usage, on the right day.
+        self.scan([kept], tz=timezone.utc)
+        rows = self.rows()
+        self.assertEqual([row.date for row in rows], ["2026-10-13"])
+        self.assertEqual(total(rows, "input_tokens"), 2 * 100)
+        self.assertEqual(self.conn.execute("SELECT call_count FROM usage_aggregates").fetchall(), [(2,)])
 
     def test_malformed_and_oversized_complete_lines_advance_and_report(self):
         path = self.root / "malformed.jsonl"

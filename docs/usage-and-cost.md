@@ -69,8 +69,12 @@ until another explicit header replaces it; counters and model context restart
 and the initial baseline is untrusted. Old calls are retained: removing a
 transcript does not remove already recorded usage.
 Cursor changes, call revisions, diagnostics and aggregate adjustments share
-one SQLite transaction. A failure rolls them all back. Savepoints preserve a
-transaction already owned by the caller.
+one SQLite transaction per batch of about 4 MiB of transcript. A failure rolls
+that batch back and the next scan resumes from the last one. Transcripts are
+read and decoded between transactions, so the capture hook, which writes to
+the same database, never waits for a whole scan. An unreadable or concurrently
+replaced file is diagnosed and skipped; the other files are still scanned.
+Savepoints preserve a transaction already owned by the caller.
 
 ## What stays on the machine
 
@@ -188,9 +192,10 @@ the JSON file alone does not silently reprice previously recorded calls.
 The package integration discovers `~/.claude/projects/**/*.jsonl`, plus
 `~/.codex/sessions/**/*.jsonl` and `~/.codex/archived_sessions/**/*.jsonl`.
 `CODEX_HOME` overrides the Codex root. Only JSONL transcripts are opened.
-Each file's saved byte cursor avoids parsing unchanged content on reruns.
+Each file's saved byte cursor avoids parsing unchanged content on reruns; a
+file with the same size, modification time and identity is not opened at all.
 The scanner stores a SHA-256 fingerprint of the sorted exact-model table in
-`usage_meta`, plus a fingerprint for each hashed source-file identity. When
+`usage_meta` for each hashed source-file identity. When
 the table changes, or an older database has no fingerprint yet, the next scan
 replays each available source file from the beginning in a new generation.
 Pending files remain eligible for replay when another root or agent is scanned
@@ -200,19 +205,19 @@ resumes; reordering the table alone does not trigger a replay.
 Replay updates previously unknown model families without duplicating recorded
 tokens. It preserves code events, call identities and usage from removed or
 unavailable transcripts; discarded model names can only be recovered from a
-source transcript that is still available. Fingerprints, cursors and usage
-adjustments share the scan's transaction, so a failed replay can be retried.
+source transcript that is still available. A file's fingerprint and cursor
+are saved with its last batch, so an interrupted replay starts that file over.
 Recognizing a family does not supply prices: the new spellings above have no
 bundled rates, so their costs remain `null`, displayed as “—” on the card.
 
 The configured IANA timezone applies to usage buckets; without one, usage
 uses stable UTC buckets (code-activity days still use system-local time).
-Changing the usage timezone requires an explicit local rebuild; a mismatch
-is logged and previous aggregates remain available.
+After the timezone changes, the next scan moves every stored call to its day
+in the new zone, including calls whose transcript is gone.
 
 The caller passes its existing connection, explicit transcript paths and a
-uniform timezone. UTC is the default. A database's timezone cannot silently
-change between scans, since that would mix incompatible daily buckets.
+uniform timezone. UTC is the default. Daily buckets of two timezones are never
+mixed in one database.
 
 ```python
 from datetime import timezone
