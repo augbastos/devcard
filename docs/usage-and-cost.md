@@ -111,8 +111,8 @@ expression matching. Current entries include:
 
 | Exact model IDs | Public family |
 |---|---|
-| `claude-opus-5`, `claude-opus-5-5`, `claude-opus-4-8` | `claude-opus` |
-| `claude-sonnet-5`, `claude-sonnet-5-5` | `claude-sonnet` |
+| `claude-opus-5`, `claude-opus-5-5`, `claude-opus-5-6`, `claude-opus-4-8` | `claude-opus` |
+| `claude-sonnet-5`, `claude-sonnet-5-5`, `claude-sonnet-5-6` | `claude-sonnet` |
 | `claude-haiku-5-5` | `claude-haiku` |
 | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-luna`, `gpt-5.6-luna` | `gpt` |
 

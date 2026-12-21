@@ -75,8 +75,8 @@ class ParserAndPricingTests(unittest.TestCase):
 
     def test_current_model_ids_use_exact_family_spellings_without_fabricated_prices(self):
         families = {
-            "claude-opus": ("claude-opus-5", "claude-opus-5-5", "claude-opus-4-8"),
-            "claude-sonnet": ("claude-sonnet-5", "claude-sonnet-5-5"),
+            "claude-opus": ("claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-opus-4-8"),
+            "claude-sonnet": ("claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6"),
             "claude-haiku": ("claude-haiku-5-5",),
             "gpt": ("gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra",
                     "gpt-6-luna", "gpt-5.6-luna"),
