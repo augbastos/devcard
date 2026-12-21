@@ -345,6 +345,18 @@ class TestRegisterClaudeHook(unittest.TestCase):
                 self.assertEqual(install.register_claude_hook(path, self.CMD), "unchanged")
                 self.assertEqual(self._entries(path), [entry])
 
+    def test_an_entry_with_separate_args_is_repointed_not_duplicated(self):
+        # A second entry would count every edit twice.
+        entry = {"matcher": "Edit|Write|Bash", "hooks": [
+            {"type": "command", "command": "/old/python", "args": ["-S", "/old/devcard_capture.py"], "async": True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._settings(tmp, {"hooks": {"PostToolUse": [entry]}})
+            self.assertEqual(install.register_claude_hook(path, self.CMD), "updated")
+            self.assertEqual(self._entries(path), [{"matcher": "Edit|Write|Bash|PowerShell", "hooks": [
+                {"type": "command", "command": "/usr/bin/python3",
+                 "args": ["-S", "/src/devcard/hook/devcard_capture.py"], "async": True}]}])
+            self.assertEqual(install.register_claude_hook(path, self.CMD), "unchanged")
+
     def test_empty_hook_sections_and_non_ascii_settings_survive(self):
         for hooks in (None, {}, {"PostToolUse": None}):
             with tempfile.TemporaryDirectory() as tmp:
