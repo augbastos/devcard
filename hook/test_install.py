@@ -321,6 +321,51 @@ class TestRegisterClaudeHook(unittest.TestCase):
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0]["hooks"][0]["command"], self.CMD)
 
+    def test_an_entry_from_an_older_devcard_is_upgraded(self):
+        # Claude Code reads `timeout` in seconds: 3000 let a stuck hook hold a
+        # tool call for 50 minutes. The old matcher missed the PowerShell tool.
+        old = {"matcher": "Edit|Write|Bash", "hooks": [{"type": "command", "command": self.CMD, "timeout": 3000}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._settings(tmp, {"hooks": {"PostToolUse": [old]}})
+            self.assertEqual(install.register_claude_hook(path, self.CMD), "updated")
+            upgraded = self._entries(path)
+            fresh = os.path.join(tmp, "fresh.json")
+            install.register_claude_hook(fresh, self.CMD)
+            self.assertEqual(upgraded, self._entries(fresh))
+            self.assertIn("PowerShell", upgraded[0]["matcher"].split("|"))
+            self.assertLessEqual(upgraded[0]["hooks"][0]["timeout"], 60)
+
+    def test_choices_the_user_made_in_our_entry_are_kept(self):
+        custom = {"matcher": "Edit", "hooks": [{"type": "command", "command": self.CMD, "timeout": 7}]}
+        shared = {"matcher": "Edit|Write|Bash", "hooks": [
+            {"type": "command", "command": self.CMD, "timeout": 7}, {"type": "command", "command": "lint"}]}
+        for entry in (custom, shared):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self._settings(tmp, {"hooks": {"PostToolUse": [entry]}})
+                self.assertEqual(install.register_claude_hook(path, self.CMD), "unchanged")
+                self.assertEqual(self._entries(path), [entry])
+
+    def test_empty_hook_sections_and_non_ascii_settings_survive(self):
+        for hooks in (None, {}, {"PostToolUse": None}):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self._settings(tmp, {"statusLine": "ação", "hooks": hooks})
+                self.assertEqual(install.register_claude_hook(path, self.CMD), "registered")
+                self.assertEqual(len(self._entries(path)), 1)
+                with open(path, encoding="utf-8") as f:
+                    self.assertIn("ação", f.read())
+
+    @unittest.skipIf(os.name == "nt", "symlinks and permission bits are POSIX here")
+    def test_a_symlinked_private_settings_file_stays_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = self._settings(tmp, {})
+            os.chmod(real, 0o600)
+            link = os.path.join(tmp, "link.json")
+            os.symlink(real, link)
+            install.register_claude_hook(link, self.CMD)
+            self.assertTrue(os.path.islink(link))
+            self.assertEqual(len(self._entries(real)), 1)
+            self.assertEqual(os.stat(real).st_mode & 0o777, 0o600)
+
     def test_keeps_the_first_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = self._settings(tmp, {"original": True})

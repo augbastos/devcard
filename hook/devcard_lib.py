@@ -266,7 +266,7 @@ def count_lines(text):
     return text.count("\n") + 1
 
 
-# Shell separators that start a fresh command within one Bash invocation.
+# Shell separators that start a fresh command within one shell invocation.
 _SHELL_SPLIT = re.compile(r"&&|\|\||[;\n|]")
 # A segment that actually *invokes* `git commit`, tolerating a path-qualified
 # binary and leading flags (`git -C /repo commit`, `git --no-pager commit`).
@@ -289,7 +289,7 @@ def counts_as_commit(command):
         if not _GIT_COMMIT.match(segment):
             continue
         if "--amend" in segment:
-            return False  # rewrites an existing commit, never a new one
+            continue  # rewrites an existing commit, never a new one
         return True
     return False
 
@@ -340,7 +340,7 @@ def parse_event(payload):
             "event_type": "edit", "project_key": cwd, "agent": "claude-code",
         }
 
-    if tool_name == "Bash":
+    if tool_name in ("Bash", "PowerShell"):
         command = tool_input.get("command", "")
         if counts_as_commit(command) and not tool_failed(payload):
             return {
@@ -773,7 +773,7 @@ def send_to_worker(events, repo_count_value, url=None, token=None, timeout=1.5,
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return 200 <= resp.status < 300
     except Exception as exc:
-        log_error(f"send_to_worker failed: {exc}")
+        _log_throttled("worker-send", f"send_to_worker failed: {exc}")
         return False
 
 

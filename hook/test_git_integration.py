@@ -165,6 +165,51 @@ class TestDiffCounting(GitRepoCase):
         self.assertEqual(per_bytes["TypeScript"], len("bbbbbbbb"))
 
 
+    def test_non_ascii_and_spaced_paths_count_lines_and_bytes(self):
+        repo = self.make_repo()
+        self.write(repo, "ação.py", "abc\n")
+        self.write(repo, "two words.js", "abcd\n")
+        self.commit(repo, "first")
+        self.assertEqual(self.collect(repo), ({"Python": (1, 0), "JavaScript": (1, 0)},
+                                              {"Python": 3, "JavaScript": 4}))
+
+    def test_a_renamed_file_counts_only_its_changed_lines(self):
+        repo = self.make_repo()
+        body = "".join(f"line {n}\n" for n in range(20))
+        self.write(repo, "src/a.py", body)
+        self.commit(repo, "first")
+        self.git(repo, "mv", "src/a.py", "src/b.py")
+        self.write(repo, "src/b.py", body + "new\n")
+        self.commit(repo, "rename")
+        self.assertEqual(self.collect(repo), ({"Python": (1, 0)}, {"Python": 3}))
+
+    def test_bytes_are_utf8_bytes_whatever_the_locale(self):
+        repo = self.make_repo()
+        self.write(repo, "a.py", "# ação\u2028x\n")
+        self.commit(repo, "first")
+        self.assertEqual(self.collect(repo)[1], {"Python": len("# ação\u2028x".encode("utf-8"))})
+
+    def test_an_added_line_that_looks_like_a_header_is_still_content(self):
+        repo = self.make_repo()
+        self.write(repo, "a.js", "x\n")
+        self.commit(repo, "first")
+        self.write(repo, "a.js", "x\n++i;\nabc\n")
+        self.commit(repo, "second")
+        self.assertEqual(self.collect(repo), ({"JavaScript": (2, 0)}, {"JavaScript": 7}))
+
+    def test_personal_diff_settings_do_not_change_the_count(self):
+        repo = self.make_repo()
+        self.write(repo, "a.py", "one\n")
+        self.commit(repo, "first")
+        self.write(repo, "a.py", "one\ntwo\n")
+        self.commit(repo, "second")
+        for name, value in (("diff.noprefix", "true"), ("color.ui", "always"), ("diff.external", "false")):
+            self.git(repo, "config", name, value)
+            with self.subTest(name=name):
+                self.assertEqual(self.collect(repo), ({"Python": (1, 0)}, {"Python": 3}))
+            self.git(repo, "config", "--unset", name)
+
+
 class TestMergeCommits(GitRepoCase):
     def _diverged(self):
         repo = self.make_repo()
@@ -392,6 +437,46 @@ class TestHookInstallation(GitRepoCase):
         first = self.read(path)
         self.assertEqual(installer.install_into(path), "already installed")
         self.assertEqual(self.read(path), first)
+
+    def test_a_stale_line_is_repointed_in_place(self):
+        # A moved clone or a new Python: the old line fails silently forever.
+        repo = self.make_repo()
+        hook = installer.hook_path_for(repo)
+        before = (b'#!/bin/sh\necho caf\xe9\n"/old/python" "/old/devcard_git_hook.py" >/dev/null 2>&1 &  # devcard-hook\n'
+                  b'echo after\n')
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, "wb") as f:
+            f.write(before)
+        self.assertEqual(installer.install_into(hook), "updated")
+        with open(hook, "rb") as f:
+            lines = f.read().split(b"\n")
+        self.assertEqual(lines, [b"#!/bin/sh", b"echo caf\xe9", installer.hook_line().strip().encode(), b"echo after", b""])
+        self.assertEqual(installer.install_into(hook), "already installed")
+        self.assertEqual(installer.uninstall_from(hook), "line removed")
+        with open(hook, "rb") as f:
+            self.assertEqual(f.read(), b"#!/bin/sh\necho caf\xe9\necho after\n")
+
+    def test_a_line_the_user_wrapped_is_not_broken(self):
+        # The installer asks for the line to be added by hand to a hook that is
+        # not a shell script, so there it lives inside other code.
+        old = '"/old/python" -S "/old/devcard_git_hook.py" >/dev/null 2>&1 &  # devcard-hook'
+        hook = os.path.join(self.base, "post-commit")
+        for before, status, after in (
+            (f"#!/usr/bin/env python3\nos.system('{old}')\n", "already installed", None),
+            (f'#!/bin/sh\n[ -z "$CI" ] && {old}\n', "updated",
+             f'#!/bin/sh\n[ -z "$CI" ] && {installer.hook_line()}'),
+        ):
+            with self.subTest(before=before):
+                with open(hook, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(before)
+                self.assertEqual(installer.install_into(hook), status)
+                with open(hook, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), after or before)
+
+    def test_finds_a_repository_with_a_non_ascii_path(self):
+        repo = self.make_repo("projeto ação")
+        found = [os.path.normcase(os.path.realpath(p)) for p in installer.find_repos(repo)]
+        self.assertEqual(found, [os.path.normcase(os.path.realpath(repo))])
 
     def test_respects_core_hookspath(self):
         # `.git/hooks/post-commit` is simply not where this repo's hooks live.

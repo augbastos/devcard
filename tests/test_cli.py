@@ -161,6 +161,22 @@ class CommandsTest(TempDirTest):
             self.assertEqual(cli.main(["status"]), 1)
         self.assertIn("devcard init", buf.getvalue())
 
+    def test_a_damaged_state_file_or_unknown_timezone_is_not_a_traceback(self):
+        with Home(self.tmp, "home") as home:
+            home.add_events([edit(int(time.time()))])
+            cfg = {**config.DEFAULTS, "github_user": "octo-cat", "repo": "octo-cat/octo-cat"}
+            config.save({**cfg, "timezone": "Nowhere/Land"})
+            os.makedirs(os.path.dirname(config.state_path()), exist_ok=True)
+            with open(config.state_path(), "w", encoding="utf-8") as f:
+                f.write("[]")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(["status"]), 0)
+                self.assertEqual(cli.main(["privacy"]), 0)
+                self.assertEqual(cli.main(["render", "--out", self.tmp]), 1)
+        self.assertIn("pushed   never", out.getvalue())
+        self.assertIn("unknown timezone", out.getvalue())
+
     def test_the_waiter_exits_quietly_without_a_config(self):
         with Home(self.tmp, "a"):
             self.assertEqual(cli.main(["publish", "--when-due"]), 0)

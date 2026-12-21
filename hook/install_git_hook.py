@@ -10,7 +10,8 @@ one level deep, plus the folder itself). Paths containing spaces are fine —
 each one is a separate argument.
 
 The hook line is APPENDED to an existing post-commit hook, so husky and friends
-keep working, and running the installer twice is a no-op. A hook that is not a
+keep working. Running the installer twice is a no-op, and running it from a new
+place (a moved clone, a new Python) repoints the line. A hook that is not a
 POSIX shell script is never modified: the installer reports it and prints the
 line to add by hand, because appending `sh` to a Python or Ruby hook would
 break the hook that is already there.
@@ -21,19 +22,22 @@ sets `core.hooksPath` — `git rev-parse --git-path hooks/post-commit` is right
 for all of them.
 """
 import os
+import re
 import stat
 import subprocess
 import sys
 
 HOOK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "devcard_git_hook.py")
 MARKER = "# devcard-hook"
+# The command `hook_line` writes, or wrote in an earlier version, wherever it sits in its line.
+OUR_COMMAND = re.compile(r'"[^"\n]+"(?: -S)? "[^"\n]*devcard_git_hook\.py" >/dev/null 2>&1 &  ' + re.escape(MARKER))
 SHELL_SHEBANGS = ("sh", "bash", "dash", "zsh", "ksh", "ash")
 
 
 def _git(cwd, *args):
     try:
         return subprocess.run(
-            ["git", "-C", cwd, *args], capture_output=True, text=True, errors="replace"
+            ["git", "-C", cwd, *args], capture_output=True, encoding="utf-8", errors="replace"
         )
     except OSError:
         return None
@@ -124,7 +128,7 @@ def shebang_is_shell(content):
 
 def _write_executable(path, content):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
+    with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
         f.write(content)
     try:
         os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
@@ -133,20 +137,25 @@ def _write_executable(path, content):
 
 
 def install_into(hook_path):
-    """Append the devcard line. Returns a short status string."""
+    """Append the devcard line, or repoint the one already there. Returns a short status string."""
+    status = "installed"
     if os.path.exists(hook_path):
         try:
-            with open(hook_path, encoding="utf-8", errors="replace") as f:
+            with open(hook_path, encoding="utf-8", errors="surrogateescape") as f:
                 content = f.read()
         except OSError as exc:
             return f"unreadable ({exc.strerror})"
         if MARKER in content:
-            return "already installed"
-        if not shebang_is_shell(content):
+            repointed = OUR_COMMAND.sub(lambda _match: hook_line().rstrip("\n"), content)
+            if repointed == content or not shebang_is_shell(content):
+                return "already installed"
+            content, status = repointed, "updated"
+        elif not shebang_is_shell(content):
             return "skipped (not a shell hook)"
-        if not content.endswith("\n"):
-            content += "\n"
-        content += hook_line()
+        else:
+            if not content.endswith("\n"):
+                content += "\n"
+            content += hook_line()
     else:
         content = "#!/bin/sh\n" + hook_line()
 
@@ -154,7 +163,7 @@ def install_into(hook_path):
         _write_executable(hook_path, content)
     except OSError as exc:
         return f"failed ({exc.strerror})"
-    return "installed"
+    return status
 
 
 def uninstall_from(hook_path):
@@ -162,7 +171,7 @@ def uninstall_from(hook_path):
     if not os.path.exists(hook_path):
         return "not installed"
     try:
-        with open(hook_path, encoding="utf-8", errors="replace") as f:
+        with open(hook_path, encoding="utf-8", errors="surrogateescape") as f:
             lines = f.readlines()
     except OSError as exc:
         return f"unreadable ({exc.strerror})"
@@ -210,6 +219,8 @@ def main(argv=None):
             uninstall = True
             argv.remove(flag)
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # a path the console cannot show must not stop the run
     if not argv:
         print(__doc__)
         return 2

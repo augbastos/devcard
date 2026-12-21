@@ -11,10 +11,11 @@ import shutil
 import subprocess
 import sys
 import time
+from zoneinfo import ZoneInfoNotFoundError
 
 from . import __version__, config
 from ._hook import hook_script, lib
-from .publish import MIN_INTERVAL, PublishError, publish, render_local, unpublish
+from .publish import MIN_INTERVAL, PublishError, _read_json, publish, render_local, unpublish
 from .render import LAYOUTS
 from .strings import STRINGS
 from .themes import THEMES
@@ -121,7 +122,7 @@ class Init:
             capture = hook_script("devcard_capture.py").replace("\\", "/")
             try:
                 status = register_claude_hook(SETTINGS_PATH, f'"{python}" "{capture}"')
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, AttributeError, TypeError) as exc:
                 self.die(f"could not update {SETTINGS_PATH}: {exc}")
             self.out(f"  Claude Code hook {status} in {SETTINGS_PATH}")
             if status != "unchanged":
@@ -133,12 +134,12 @@ class Init:
             # here, so changing to git mode cannot leave both capturers active.
             if os.path.exists(SETTINGS_PATH):
                 import json
-                from install_claude_hook import write_atomic
+                from install_claude_hook import write_settings
 
                 try:
                     with open(SETTINGS_PATH, encoding="utf-8") as f:
                         settings = json.load(f)
-                    post = settings.get("hooks", {}).get("PostToolUse", [])
+                    post = (settings.get("hooks") or {}).get("PostToolUse") or []
                     kept = []
                     for entry in post:
                         hooks = [h for h in entry.get("hooks", [])
@@ -147,7 +148,7 @@ class Init:
                             kept.append({**entry, "hooks": hooks})
                     if kept != post:
                         settings["hooks"]["PostToolUse"] = kept
-                        write_atomic(SETTINGS_PATH, json.dumps(settings, indent=2) + "\n")
+                        write_settings(SETTINGS_PATH, settings)
                         self.out("  Claude Code capture hook removed (restart Claude Code to activate it)")
                 except (OSError, ValueError, AttributeError, TypeError) as exc:
                     self.die(f"could not update {SETTINGS_PATH}: {exc}")
@@ -269,14 +270,7 @@ def cmd_privacy(args):
     authorized = [key for key, value in consent.items() if value and key != "repo_count_private"]
     print("Publication allowlist: " + (", ".join(authorized) or "nothing (paused)"))
     print("Machine JSON includes authorized data even when a card display toggle hides it.")
-    state = {}
-    try:
-        import json
-
-        with open(config.state_path(), encoding="utf-8") as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        pass
+    state = _read_json(config.state_path())
     print("Last successful publication: " + (str(state.get("last_push")) if state.get("last_push") else "not recorded locally"))
     published = state.get("published_consent")
     if isinstance(published, dict):
@@ -377,15 +371,7 @@ def cmd_status(_args):
     if not cfg:
         print("not configured — run `devcard init`")
         return 1
-    state = {}
-    try:
-        import json
-
-        with open(config.state_path(), encoding="utf-8") as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        pass
-    last = state.get("last_push")
+    last = _read_json(config.state_path()).get("last_push")
     print(f"user     {cfg['github_user']}")
     print(f"repo     {cfg['repo']} (branch devcard-data)")
     print(f"card     {cfg['layout']} · {cfg['theme']} · {cfg['lang']}")
@@ -467,7 +453,11 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ZoneInfoNotFoundError as exc:
+        print(f"devcard: unknown timezone in {lib.CONFIG_PATH}: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

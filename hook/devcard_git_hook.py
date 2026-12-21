@@ -25,9 +25,8 @@ def capture_mode():
 
 
 def _git(repo_dir, *args, check=False):
-    return subprocess.run(
-        ["git", "-C", repo_dir, *args], capture_output=True, text=True, errors="replace", check=check
-    )
+    # Bytes, not text: decoding with the machine's locale changes the counts.
+    return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True, check=check)
 
 
 def head_parents(repo_dir):
@@ -40,57 +39,58 @@ def head_parents(repo_dir):
     if out.returncode != 0:
         return None
     parts = out.stdout.split()
-    return parts[1:] if parts else None
+    return [part.decode("ascii") for part in parts[1:]] if parts else None
 
 
-def _diff_args(parents):
-    """git arguments producing HEAD's diff against its (single) parent.
+def _diff_of_head(repo_dir, *output):
+    """HEAD's diff against its single parent, or its whole tree if it has none.
 
-    A merge is never routed here — see `main`.
+    `diff-tree` is plumbing: unlike `git diff` it ignores the user's color,
+    prefix and pager settings. A merge is never routed here — see `collect`.
     """
-    if parents:
-        return ["diff", parents[0], "HEAD"]
-    # First commit in the repo: nothing to diff against, so diff the tree
-    # against the empty tree.
-    return ["diff-tree", "--root", "--no-commit-id", "HEAD"]
+    return _git(repo_dir, "diff-tree", "-r", "-M", "--root", "--no-commit-id",
+                "--no-ext-diff", "--no-textconv", *output, "HEAD", check=True).stdout
 
 
-def numstat_for_head(repo_dir, parents):
+def numstat_for_head(repo_dir):
     """Return list of (added, removed, path) for HEAD's diff."""
-    out = _git(repo_dir, *_diff_args(parents), "--numstat", check=True).stdout
     rows = []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3:
+    # `-z` leaves paths unquoted and writes a rename as an empty path followed
+    # by the old and the new one.
+    fields = iter(_diff_of_head(repo_dir, "--numstat", "-z").split(b"\0"))
+    for field in fields:
+        if not field:
             continue
-        added, removed, path = parts
-        if added == "-" or removed == "-":
+        added, removed, path = field.split(b"\t", 2)
+        if not path:
+            next(fields)
+            path = next(fields)
+        if added == b"-" or removed == b"-":
             continue  # binary file
-        rows.append((int(added), int(removed), path))
+        rows.append((int(added), int(removed), path.decode("utf-8", "replace")))
     return rows
 
 
-def added_bytes_per_language(repo_dir, parents):
+def added_bytes_per_language(repo_dir):
     """Sum the byte length of added lines in HEAD's diff, grouped by language."""
-    args = _diff_args(parents)
-    if args[0] == "diff-tree":
-        args = ["diff-tree", "-p", "--root", "--no-commit-id", "HEAD"]
-    out = _git(repo_dir, *args, "--unified=0").stdout
     per_lang = {}
     current_lang = None
-    for line in out.splitlines():
-        if line.startswith("diff --git "):
+    in_hunk = False
+    for line in _diff_of_head(repo_dir, "-p", "--unified=0").split(b"\n"):
+        if line.startswith(b"diff --git "):
             # New file section. Resetting matters: a deletion's header is
-            # `+++ /dev/null`, which does not match below, so the previous
-            # file's language would otherwise keep collecting the next one's
-            # added bytes.
+            # `+++ /dev/null`, which names no language, so the previous file's
+            # would otherwise keep collecting the next one's added bytes.
             current_lang = None
-        elif line.startswith("+++ b/"):
-            current_lang = lib.language_for_path(line[6:])
-        elif line.startswith("+++"):
-            current_lang = None
-        elif line.startswith("+") and current_lang:
-            per_lang[current_lang] = per_lang.get(current_lang, 0) + len(line[1:].encode("utf-8"))
+            in_hunk = False
+        elif line.startswith(b"@@"):
+            in_hunk = True
+        elif not in_hunk:
+            if line.startswith(b"+++ "):
+                # Git quotes unusual paths and ends one that has spaces with a tab.
+                current_lang = lib.language_for_path(line[4:].strip(b'"\t').decode("utf-8", "replace"))
+        elif line.startswith(b"+") and current_lang:
+            per_lang[current_lang] = per_lang.get(current_lang, 0) + len(line[1:].rstrip(b"\r"))
     return per_lang
 
 
@@ -118,13 +118,13 @@ def collect(repo_dir, parents):
         return {}, {}
 
     per_language = {}
-    for added, removed, path in numstat_for_head(repo_dir, parents):
+    for added, removed, path in numstat_for_head(repo_dir):
         language = lib.language_for_path(path)
         if not language:
             continue
         la, lr = per_language.get(language, (0, 0))
         per_language[language] = (la + added, lr + removed)
-    return per_language, added_bytes_per_language(repo_dir, parents)
+    return per_language, added_bytes_per_language(repo_dir)
 
 
 def main():
@@ -137,7 +137,7 @@ def main():
         top = _git(os.getcwd(), "rev-parse", "--show-toplevel")
         if top.returncode != 0:
             return
-        project_key = top.stdout.strip()
+        project_key = top.stdout.decode("utf-8", "replace").strip()
 
         parents = head_parents(project_key)
         if parents is None:

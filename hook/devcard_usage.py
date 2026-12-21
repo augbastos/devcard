@@ -6,6 +6,7 @@ connection and run this module in the background, outside tool capture.
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone, tzinfo
 from decimal import Decimal, InvalidOperation, localcontext
@@ -15,6 +16,7 @@ import json
 from pathlib import Path
 import secrets
 import sqlite3
+import time
 
 
 COST_LABEL = (
@@ -32,6 +34,8 @@ _HERE = Path(__file__).resolve().parent
 PRICES_PATH = next((p for p in (_HERE / "devcard" / "prices.json", _HERE.parent / "devcard" / "prices.json")
                     if p.exists()), _HERE.parent / "devcard" / "prices.json")
 MAX_LINE_BYTES = 4 * 1024 * 1024
+BATCH_BYTES = 4 * 1024 * 1024
+REBUCKET_ROWS = 2000
 
 # Exact spellings only. A free-form model field can itself carry private text.
 _MODELS = {
@@ -43,6 +47,7 @@ _MODELS = {
     "claude-sonnet-4-6": "claude-sonnet",
     "claude-sonnet-5": "claude-sonnet",
     "claude-sonnet-5-5": "claude-sonnet",
+    "claude-sonnet-5-6": "claude-sonnet",
     "claude-opus-4": "claude-opus",
     "claude-opus-4-20250514": "claude-opus",
     "claude-opus-4-1": "claude-opus",
@@ -53,6 +58,7 @@ _MODELS = {
     "claude-opus-4-8": "claude-opus",
     "claude-opus-5": "claude-opus",
     "claude-opus-5-5": "claude-opus",
+    "claude-opus-5-6": "claude-opus",
     "claude-haiku-4-5": "claude-haiku",
     "claude-haiku-4-5-20251001": "claude-haiku",
     "claude-haiku-5-5": "claude-haiku",
@@ -65,6 +71,10 @@ _MODELS = {
     ), "gpt"),
     "o3": "o", "o4-mini": "o",
 }
+
+
+class SourceChanged(Exception):
+    """A transcript was replaced or truncated while it was being read."""
 
 
 class UsageDataError(ValueError):
@@ -165,15 +175,9 @@ def _model(value):
     return value if isinstance(value, str) and value in _MODELS else None
 
 
-def _sync_model_table(conn):
-    """Invalidate per-file model fingerprints; other roots may be scanned later."""
+def _model_table_fingerprint():
     encoded = json.dumps(sorted(_MODELS.items()), separators=(",", ":")).encode("utf-8")
-    fingerprint = hashlib.sha256(encoded).hexdigest()
-    stored = conn.execute("SELECT value FROM usage_meta WHERE key='model_table_fingerprint'").fetchone()
-    if stored is None or stored[0] != fingerprint:
-        conn.execute("DELETE FROM usage_meta WHERE key GLOB 'model_file:*'")
-        conn.execute("INSERT OR REPLACE INTO usage_meta VALUES ('model_table_fingerprint', ?)", (fingerprint,))
-    return fingerprint
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def load_prices(path: Path | None = None) -> PriceTable:
@@ -554,6 +558,25 @@ def _adjust_bucket(conn, row, sign):
                  (*bucket, *tokens, format(cost, "f"), unknown, count))
 
 
+def _rebucket(conn, tz):
+    """Move every stored call to its day in a new timezone, in short transactions."""
+    moved = []
+    for key, timestamp, old_date in conn.execute("SELECT call_key, timestamp, date FROM usage_calls").fetchall():
+        date = _timestamp(timestamp).astimezone(tz).date().isoformat()
+        if date != old_date:
+            moved.append((date, key))
+    for start in range(0, len(moved), REBUCKET_ROWS):
+        if start:
+            time.sleep(0.12)  # SQLite does not queue writers: a waiting one looks again every 100 ms.
+        with _transaction(conn):
+            for date, key in moved[start:start + REBUCKET_ROWS]:
+                for row in _rows(conn, "SELECT * FROM usage_calls WHERE call_key=?", (key,)):
+                    _adjust_bucket(conn, row, -1)
+                    row["date"] = date
+                    conn.execute("UPDATE usage_calls SET date=? WHERE call_key=?", (date, key))
+                    _adjust_bucket(conn, row, 1)
+
+
 def _store_call(conn, call, tz, prices):
     old = _rows(conn, "SELECT * FROM usage_calls WHERE call_key=?", (call.key,))
     if old and call.agent == "codex":
@@ -673,13 +696,48 @@ def _fingerprints(path, offset):
     return hashlib.sha256(prefix).hexdigest(), hashlib.sha256(boundary).hexdigest()
 
 
+@contextmanager
+def _transaction(conn):
+    """One atomic step: its own transaction, or a savepoint inside the caller's.
+
+    IMMEDIATE, because SQLite waits for a busy writer only when a transaction
+    starts by writing. One that reads first fails at once with "database is
+    locked" if the capture hook is writing.
+    """
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT usage_step" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT usage_step" if nested else "COMMIT")
+    except BaseException:
+        if nested:
+            conn.execute("ROLLBACK TO SAVEPOINT usage_step")
+            conn.execute("RELEASE SAVEPOINT usage_step")
+        else:
+            conn.rollback()
+        raise
+
+
+def _batches(records):
+    """Yield (records, is_last). Reading and decoding happen here, outside any transaction."""
+    batch = []
+    for located in records:
+        batch.append(located)
+        if located.end - batch[0].start >= BATCH_BYTES:
+            yield batch, False
+            batch = []
+    yield batch, True
+
+
 def scan_usage(paths: Iterable[Path], conn: sqlite3.Connection, *, agent: str,
                tz: tzinfo = timezone.utc, prices: PriceTable | None = None) -> ScanReport:
-    """Commit cursor, revisions, diagnostics and bucket deltas atomically.
+    """Commit cursor, revisions, diagnostics and bucket deltas together, one batch at a time.
 
-    Savepoints preserve any caller-owned transaction. Replacing the bundled
-    table does not silently reprice existing calls; use reprice_usage explicitly.
-    A changed exact-model table replays available files in a new generation.
+    The capture hook writes to the same database, so the write lock is held for
+    one batch, never for a whole scan. Savepoints preserve any caller-owned
+    transaction. Replacing the bundled table does not silently reprice existing
+    calls; use reprice_usage explicitly. A changed exact-model table replays
+    available files in a new generation.
     """
     if agent not in AGENTS:
         raise ValueError("unsupported_agent")
@@ -687,62 +745,97 @@ def scan_usage(paths: Iterable[Path], conn: sqlite3.Connection, *, agent: str,
         raise ValueError("explicit_timezone_required")
     prices = load_prices() if prices is None else prices
     report = ScanReport()
-    conn.execute("SAVEPOINT usage_scan")
-    try:
+    with _transaction(conn):
         ensure_usage_schema(conn)
         zone = getattr(tz, "key", str(tz))
         conn.execute("INSERT OR IGNORE INTO usage_meta VALUES ('timezone', ?)", (zone,))
-        if conn.execute("SELECT value FROM usage_meta WHERE key='timezone'").fetchone()[0] != zone:
-            raise ValueError("usage_timezone_changed")
-        model_fingerprint = _sync_model_table(conn)
-        salt = bytes.fromhex(conn.execute("SELECT value FROM usage_meta WHERE key='salt'").fetchone()[0])
-        for path in sorted(set(Path(path).resolve() for path in paths)):
-            # Filenames are local and explicit; .env and non-transcripts are never opened.
-            if path.suffix != ".jsonl":
-                report.note("non_jsonl_source")
-                continue
-            try:
-                stat = path.stat()
-            except OSError:
-                report.note("source_unavailable")
-                continue
-            file_key = _identity(salt, "file", str(path))
-            signature = _identity(salt, "file-stat", stat.st_dev, stat.st_ino,
-                                  getattr(stat, "st_birthtime_ns", None))
-            stored = _rows(conn, "SELECT * FROM usage_files WHERE file_key=?", (file_key,))
-            old = stored[0] if stored else None
-            if old and old["agent"] != agent:
-                raise ValueError("source_agent_changed")
-            model_key = "model_file:" + file_key
-            stored_model = conn.execute("SELECT value FROM usage_meta WHERE key=?", (model_key,)).fetchone()
-            model_rescan = old and (stored_model is None or stored_model[0] != model_fingerprint)
-            generation = old["generation"] if old else 0
-            offset = old["offset"] if old else 0
-            prefix, boundary = _fingerprints(path, min(offset, stat.st_size))
-            rotated = old and (
-                stat.st_size < offset or signature != old["signature"]
-                or prefix != old["prefix_hash"] or boundary != old["boundary_hash"]
-                or (stat.st_size == offset and stat.st_mtime_ns != old["mtime_ns"])
-            )
-            if rotated or model_rescan:
-                generation += 1
-                offset = 0
-                if rotated:
-                    report.note("source_generation_changed")
+        moving = conn.execute("SELECT value FROM usage_meta WHERE key='timezone'").fetchone()[0] != zone
+        if moving:
+            # No zone while calls move: an interrupted change starts over, even back to the old zone.
+            conn.execute("UPDATE usage_meta SET value='' WHERE key='timezone'")
+    if moving:
+        _rebucket(conn, tz)
+        with _transaction(conn):
+            conn.execute("UPDATE usage_meta SET value=? WHERE key='timezone'", (zone,))
+    model_fingerprint = _model_table_fingerprint()
+    salt = bytes.fromhex(conn.execute("SELECT value FROM usage_meta WHERE key='salt'").fetchone()[0])
+    # One read for all cursors: a query per file costs more than checking the file.
+    cursors = {row["file_key"]: row for row in _rows(conn, """
+        SELECT usage_files.*, usage_meta.value AS model_fingerprint FROM usage_files
+        LEFT JOIN usage_meta ON usage_meta.key='model_file:' || usage_files.file_key""")}
+    for path in sorted(set(Path(path).resolve() for path in paths)):
+        # Filenames are local and explicit; .env and non-transcripts are never opened.
+        if path.suffix != ".jsonl":
+            report.note("non_jsonl_source")
+            continue
+        # One unreadable or concurrently replaced file must not stop the others.
+        try:
+            _scan_file(path, conn, cursors, agent, tz, prices, salt, model_fingerprint, report)
+        except OSError:
+            report.note("source_unavailable")
+        except SourceChanged:
+            report.note("source_changed_during_scan")
+    # A no-op rerun must not hide an earlier structural accounting gap.
+    report.incomplete = report.incomplete or conn.execute(
+        "SELECT 1 FROM usage_diagnostics LIMIT 1").fetchone() is not None
+    return report
+
+
+def _file_signature(salt, stat):
+    return _identity(salt, "file-stat", stat.st_dev, stat.st_ino, getattr(stat, "st_birthtime_ns", None))
+
+
+def _scan_file(path, conn, cursors, agent, tz, prices, salt, model_fingerprint, report):
+    stat = path.stat()
+    file_key = _identity(salt, "file", str(path))
+    signature = _file_signature(salt, stat)
+    old = cursors.get(file_key)
+    if old and old["agent"] != agent:
+        raise ValueError("source_agent_changed")
+    model_rescan = bool(old) and old["model_fingerprint"] != model_fingerprint
+    report.files += 1
+    if (old and not model_rescan and signature == old["signature"]
+            and (stat.st_size, stat.st_mtime_ns) == (old["offset"], old["mtime_ns"])):
+        return
+    generation = old["generation"] if old else 0
+    offset = old["offset"] if old else 0
+    prefix, boundary = _fingerprints(path, min(offset, stat.st_size))
+    rotated = bool(old) and (
+        stat.st_size < offset or signature != old["signature"]
+        or prefix != old["prefix_hash"] or boundary != old["boundary_hash"]
+        or (stat.st_size == offset and stat.st_mtime_ns != old["mtime_ns"])
+    )
+    replay = rotated or model_rescan
+    if replay:
+        generation += 1
+        offset = 0
+        if rotated:
+            report.note("source_generation_changed")
+    state = CodexState.restore(salt, file_key, old["state"] if old and not replay else None)
+    if replay and agent == "codex":
+        # Rotation can leave a segment without its original session
+        # header. Retain only the previously verified hashed identity,
+        # not counters or model attribution. A new explicit header
+        # replaces it; rotation without a header leaves an untrusted
+        # baseline. Model-only replay retains the prior accounting below.
+        state.session_key = json.loads(old["state"]).get("session_key")
+        state.untrusted_baseline = rotated
+    state.seen_responses = set() if replay else {row[0] for row in conn.execute(
+        "SELECT call_key FROM usage_file_responses WHERE file_key=? AND generation=?", (file_key, generation))}
+    started = False
+    position = (old["generation"], old["offset"]) if old else None
+    for batch, last in _batches(iter_jsonl(path, offset=offset, limit=stat.st_size)):
+        with _transaction(conn):
+            if conn.execute("SELECT generation, offset FROM usage_files WHERE file_key=?",
+                            (file_key,)).fetchone() != position:
+                return  # Another scanner is reading this file: its state, not ours, matches the database.
+            if replay and not started:
                 conn.execute("DELETE FROM usage_file_responses WHERE file_key=?", (file_key,))
-            state = CodexState.restore(salt, file_key, old["state"] if old and not (rotated or model_rescan) else None)
-            if (rotated or model_rescan) and agent == "codex":
-                # Rotation can leave a segment without its original session
-                # header. Retain only the previously verified hashed identity,
-                # not counters or model attribution. A new explicit header
-                # replaces it; rotation without a header leaves an untrusted
-                # baseline. Model-only replay retains the prior accounting below.
-                state.session_key = json.loads(old["state"]).get("session_key")
-                state.untrusted_baseline = bool(rotated)
-            state.seen_responses = {row[0] for row in conn.execute(
-                "SELECT call_key FROM usage_file_responses WHERE file_key=? AND generation=?", (file_key, generation))}
-            report.files += 1
-            for located in iter_jsonl(path, offset=offset, limit=stat.st_size):
+                # Earlier versions recorded these two for every replay. A real
+                # one is about to be recorded again.
+                conn.execute("""DELETE FROM usage_diagnostics WHERE file_key=? AND code IN
+                    ('decreasing_claude_revision', 'conflicting_claude_model_revision')""", (file_key,))
+            for located in batch:
                 report.lines += 1
                 offset = located.end
                 diagnostic = located.diagnostic
@@ -756,10 +849,13 @@ def scan_usage(paths: Iterable[Path], conn: sqlite3.Connection, *, agent: str,
                                 prior = _rows(conn, "SELECT * FROM usage_calls WHERE call_key=?", (call.key,))
                                 if call.request_missing:
                                     state.diagnostics.append("claude_message_only_identity")
-                                if prior and any(getattr(call, name) < prior[0][name] for name in TOKEN_FIELDS):
-                                    state.diagnostics.append("decreasing_claude_revision")
-                                if prior and call.model != prior[0]["model"]:
-                                    state.diagnostics.append("conflicting_claude_model_revision")
+                                # A replay meets the earlier revisions of a call again: only one
+                                # that is not older than the stored revision can contradict it.
+                                if prior and call.timestamp.isoformat() >= prior[0]["revised_at"]:
+                                    if any(getattr(call, name) < prior[0][name] for name in TOKEN_FIELDS):
+                                        state.diagnostics.append("decreasing_claude_revision")
+                                    if prior[0]["model"] not in (None, call.model):
+                                        state.diagnostics.append("conflicting_claude_model_revision")
                                 if not call.pricing_complete:
                                     state.diagnostics.append("unknown_claude_cache_ttl")
                         else:
@@ -788,31 +884,25 @@ def scan_usage(paths: Iterable[Path], conn: sqlite3.Connection, *, agent: str,
                     conn.execute("""INSERT INTO usage_diagnostics VALUES (?, ?, ?, 1)
                         ON CONFLICT(file_key, generation, code) DO UPDATE SET count=count+1""",
                                  (file_key, generation, code))
-            final_stat = path.stat()
-            final_signature = _identity(salt, "file-stat", final_stat.st_dev, final_stat.st_ino,
-                                        getattr(final_stat, "st_birthtime_ns", None))
-            if final_stat.st_size < stat.st_size or final_signature != signature:
-                raise UsageDataError("source_changed_during_scan")
-            prefix, boundary = _fingerprints(path, offset)
-            conn.execute("INSERT OR REPLACE INTO usage_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         (file_key, agent, generation, offset, signature, prefix, boundary,
-                          stat.st_mtime_ns, state.dump()))
-            conn.execute("INSERT OR REPLACE INTO usage_meta VALUES (?, ?)", (model_key, model_fingerprint))
-        # A no-op rerun must not hide an earlier structural accounting gap.
-        report.incomplete = report.incomplete or conn.execute(
-            "SELECT 1 FROM usage_diagnostics LIMIT 1").fetchone() is not None
-        conn.execute("RELEASE SAVEPOINT usage_scan")
-    except BaseException:
-        conn.execute("ROLLBACK TO SAVEPOINT usage_scan")
-        conn.execute("RELEASE SAVEPOINT usage_scan")
-        raise
-    return report
+            now = path.stat()
+            if now.st_size < stat.st_size or _file_signature(salt, now) != signature:
+                raise SourceChanged
+            # An interrupted model replay starts over: resuming it would treat
+            # the rest of the file as content that was never counted.
+            if last or not model_rescan:
+                prefix, boundary = _fingerprints(path, offset)
+                conn.execute("INSERT OR REPLACE INTO usage_files VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             (file_key, agent, generation, offset, signature, prefix, boundary,
+                              stat.st_mtime_ns, state.dump()))
+                conn.execute("INSERT OR REPLACE INTO usage_meta VALUES (?, ?)",
+                             ("model_file:" + file_key, model_fingerprint))
+                position = (generation, offset)
+        started = True
 
 
 def reprice_usage(conn: sqlite3.Connection, prices: PriceTable):
     """Explicit local repricing, atomic with the aggregate adjustment."""
-    conn.execute("SAVEPOINT usage_reprice")
-    try:
+    with _transaction(conn):
         for row in _rows(conn, "SELECT * FROM usage_calls"):
             call = UsageCall(row["call_key"], row["agent"], _timestamp(row["timestamp"]), row["model"],
                              *(row[name] for name in TOKEN_FIELDS), row["cache_write_5m_tokens"],
@@ -825,11 +915,6 @@ def reprice_usage(conn: sqlite3.Connection, prices: PriceTable):
             conn.execute("UPDATE usage_calls SET estimated_cost_usd=?, price_version=? WHERE call_key=?",
                          (row["estimated_cost_usd"], row["price_version"], row["call_key"]))
             _adjust_bucket(conn, row, 1)
-        conn.execute("RELEASE SAVEPOINT usage_reprice")
-    except BaseException:
-        conn.execute("ROLLBACK TO SAVEPOINT usage_reprice")
-        conn.execute("RELEASE SAVEPOINT usage_reprice")
-        raise
 
 
 def read_usage(conn: sqlite3.Connection) -> list[PublicUsage]:

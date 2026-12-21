@@ -41,9 +41,10 @@ to-do list.
   force-pushes on that branch makes it fail.
 - **Raw events are never deleted.** Deliberate, and measured — see
   [event retention](retention.md).
-- **The repo count includes private repositories**, while the card's
-  `N repos →` link goes to your public profile, so a visitor sees a shorter
-  list than the number — see [privacy and security](privacy-and-security.md).
+- **The repo count includes private repositories if you opt in**
+  (`devcard privacy --grant repo_count_private`), while the card's `N repos →`
+  link goes to your public profile, so a visitor then sees a shorter list than
+  the number — see [privacy and security](privacy-and-security.md).
 - **Legacy Worker: one card per Worker.** A deployment renders a single GitHub username;
   `?user=` only confirms it. devcard is deliberately not a multi-tenant service.
 - **Legacy Worker: the last edits reach it up to about half a minute late** in
