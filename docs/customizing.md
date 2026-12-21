@@ -62,11 +62,9 @@ tall (about 375px displayed) to retain its larger heatmap. Pins and badge pills
 add rows below the main band; `--all-langs` can also extend the legend and height.
 These base heights describe cards with all main sections. Partial-consent cards
 keep their section-driven layout, which omits unshared categories without gaps.
-The legacy Worker retains its original geometry.
 
 Both optional lines extend the Python card's height in every layout. With
-both off, output matches the current base-card goldens. They do not change the
-legacy Worker. Usage is published in machine JSON regardless of display flags;
+both off, output matches the current base-card goldens. Usage is published in machine JSON regardless of display flags;
 turning scanning off does not erase previously stored data.
 
 The model bar sums input, output, cache read and cache write tokens, just like
@@ -92,21 +90,6 @@ existing meaning. `devcard render --out DIR` also writes eligible badge SVGs.
 | Language colours | `LANGUAGE_COLORS` in `devcard/svg.py` |
 | Strings and locales | `devcard/strings.py` — a locale is a few lines, plus its month names |
 
-The Python renderer is checked against golden files in `tests/golden/`.
-Compact layouts share the legacy Worker's references; the Python `full` and
-`wide` README canvases have their own references under `tests/golden/readme/`.
+The renderer is checked against golden files in `tests/golden/`.
 Regenerate the relevant files deliberately after changing the renderer, and
 document the difference. See [development](development.md#golden-files).
-
-## The legacy Worker
-
-On the Worker, the same things live in `worker/src/` (`themes.ts`, `render*.ts`,
-`svg-utils.ts`, `variants.ts`), and badges and pinned repos are rows in D1:
-
-```bash
-cd worker
-npx wrangler d1 execute devcard --remote --command \
-  "INSERT INTO profile_entries (kind, label, detail, created_at) VALUES ('certification', 'AWS Cloud Practitioner', NULL, strftime('%s','now'))"
-npx wrangler d1 execute devcard --remote --command \
-  "INSERT INTO pinned_repos (repo, note, position, created_at) VALUES ('my-project', 'what it does, in a line', 1, strftime('%s','now'))"
-```

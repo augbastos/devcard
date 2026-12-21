@@ -3,7 +3,7 @@
 README hover works with the [serverless card](serverless.md#readme-language-hover).
 Enable it with `devcard readme --enable`, grant `languages` publication consent,
 and put the devcard markers around your card in the publish repository's
-default-branch `README.md`. No Worker is required.
+default-branch `README.md`.
 
 The card's language bar names the language under the pointer. Getting that to
 work inside a README meant giving up the idea that a card is one image. This

@@ -1,15 +1,13 @@
-"""The card layouts. A port of worker/src/render.ts, render-wide.ts and render-layouts.ts.
+"""The card layouts.
 
 Pure: (CardData, theme, strings, now) in, SVG text out. `now` is a parameter
 rather than read from the clock so that a render is reproducible — the golden
 tests depend on it.
 
-Full/wide use a 712px README canvas; the legacy Worker keeps its geometry.
-`static=True` is another deliberate difference from the Worker. A published
-card is a file that sits unchanged until the next publish, so the Worker's
-"updated 5min ago" would be baked in and soon false; a static card says
-"updated 2025-10-09" instead. `static=False` retains the Worker's relative
-timestamps, which the golden tests also cover.
+Full/wide use a 712px README canvas. A published card is a file that sits
+unchanged until the next publish, so "updated 5min ago" would be baked in and
+soon false: with `static=True` the card says "updated 2025-10-09" instead.
+`static=False` keeps relative timestamps, which the golden tests also cover.
 """
 import math
 from decimal import Decimal, localcontext
@@ -140,7 +138,7 @@ def _model_bar(slices, pad, top, width, neutral):
 
 
 def _render_base(data, theme="default", lang="en", layout="full", now=0, all_langs=False, static=False, split=False):
-    """Render one variant. Unknown names fall back, as the Worker's query params do.
+    """Render one variant. Unknown names fall back to the defaults.
 
     `theme` is a theme name or a palette dict as themes.theme_pair returns.
     """

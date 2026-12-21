@@ -50,8 +50,7 @@ agent/model-family token and cost buckets.
 ### How fresh the card is
 
 Honestly: **up to about 20 minutes: 15 minutes between publishes plus 5 minutes
-of raw file caching**. The legacy Worker
-card was live within about half a minute; this one is not.
+of raw file caching**.
 
 1. Up to 15 minutes between publishes (the debounce above). Nothing publishes
    while you are not coding: the trigger is the hook, not a timer.
@@ -125,7 +124,7 @@ Every image uses `align="top"`, with no whitespace between adjacent tags;
 the strip is last so paragraph line-box slack falls below the card.
 Each `<picture>` has a dark source; slices carry an
 `<img title="Python 41.8%">`. URLs point to `raw.githubusercontent.com` on
-`devcard-data`; no Worker is involved. A browser cannot hover inside a single
+`devcard-data`. A browser cannot hover inside a single
 SVG embedded as an image, so each tooltip needs its own image.
 
 The split supports `full` (the default) and `wide`, including partial-consent
@@ -134,7 +133,7 @@ section, use the normal single-image embed without per-language tooltips and
 do not generate hover files. The normal `card.svg` and `card-dark.svg` embeds
 keep their existing layouts and language bars unchanged.
 
-Widths use the legacy Worker's layout: narrow segments get a four-pixel target
+Narrow segments get a four-pixel target
 at the nominal 712-pixel card width, paid for from larger segments. Titles keep
 the true shares. Integer percentage units and end caps make the row total
 exactly 100%, without spaces between images. Old body and slice files disappear from
@@ -164,9 +163,39 @@ Disabling hover or revoking languages stops README updates; remove the marked bl
 manually if you also want to remove previously written labels. Existing commits
 and GitHub caches can retain old labels.
 
-`scripts/refresh_readme.py` remains an optional legacy Worker client. Its
-newline-preserving marker replacement is shared with the package; serverless
-publishing does not call the script or its `/embed` endpoint.
+## Installing the git hook
+
+For every tool other than Claude Code, capture comes from a git `post-commit`
+hook. `devcard init` installs it when you pick `git` mode. To add a repository
+later, or to remove the hook, from a clone of this repository:
+
+```bash
+python hook/install_git_hook.py "C:/path/to/your projects"    # a repo, or a folder of repos
+python hook/install_git_hook.py --uninstall "C:/path/to/your projects"
+```
+
+Each path is one argument, so spaces are fine. A path may be a repository or a
+folder containing repositories (scanned one level deep, plus the folder itself).
+
+Where the hook goes is asked of git
+(`git rev-parse --git-path hooks/post-commit`) rather than assumed to be
+`.git/hooks/`, which means it also works for:
+
+- repos that set **`core.hooksPath`**;
+- **worktrees and submodules**, where `.git` is a file, not a directory (a repo
+  and its worktrees share one hooks directory, so it installs once);
+- **husky** — its runnable hooks live in `.husky/_`, which husky regenerates and
+  gitignores, so the line goes to `.husky/post-commit` where it survives the
+  next `npm install`.
+
+An existing hook is appended to, never overwritten, and installing twice is a
+no-op. If the existing `post-commit` is **not** a shell script (a Python or Ruby
+hook, say), the installer refuses to touch it and prints the line to add by hand
+— appending `sh` to a Python file would have broken the hook that was already
+there. `--uninstall` removes only devcard's line, and deletes the file only if
+devcard was all it contained.
+
+The hook line runs in the background, so a commit never waits on the network.
 
 ## Several machines
 
@@ -260,8 +289,10 @@ devcard unpublish            # disable publication and remove the owned data bra
 
 ## Migrating from the Worker
 
-Run `devcard init` on each machine. A machine that also has a Worker configured
-(`~/.claude/devcard/worker-url`) syncs there only when `languages`, `activity`,
+The Worker's code left this repository; one that is already deployed keeps
+running, and nothing here updates it. Run `devcard init` on each machine. A
+machine that also has a Worker configured (`~/.claude/devcard/worker-url`, or
+`DEVCARD_WORKER_URL`) still syncs there, only when `languages`, `activity`,
 `totals` and `repo_count` are all granted and the repository count is available.
 Partial consent holds legacy events locally. Switch your README to the
 `<picture>` embed when ready. When the

@@ -2,7 +2,7 @@
 #
 # One runtime, Python, and nothing from PyPI at run time except `tzdata` on
 # Windows (which ships no IANA time-zone database, and `timezone` in the config
-# needs one). Node is only for developing the legacy Worker in worker/.
+# needs one).
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"

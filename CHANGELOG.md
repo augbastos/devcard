@@ -6,12 +6,9 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 What "public API" means for devcard, since it is not a library:
 
-- the `GET /svg` query parameters and the shape of the card;
-- the `POST /ingest` request body;
-- the D1 schema;
+- the shape of the card, and the files on the `devcard-data` branch;
 - the local files under `~/.claude/devcard/`;
-- the CLI surface of `install.py` and `hook/install_git_hook.py`;
-- the deployment config template, `worker/wrangler.example.jsonc`.
+- the CLI surface of `devcard` and `hook/install_git_hook.py`.
 
 ## [Unreleased]
 
@@ -28,6 +25,11 @@ What "public API" means for devcard, since it is not a library:
 
 ### Removed
 
+- The Cloudflare Worker (`worker/`), its installer (`install.py`), its README
+  refresher (`scripts/refresh_readme.py`) and its setup and retention pages. A
+  Worker that is already deployed keeps running, and hooks with a `worker-url`
+  still sync to it, but nothing here updates it any more. See
+  [migrating from the Worker](docs/serverless.md#migrating-from-the-worker).
 - The weekly `devcard-readme.yml` workflow. It regenerated the README card
   block from the legacy Worker and failed once the README stopped embedding
   Worker images; `devcard publish` now refreshes the hover block itself.
@@ -138,7 +140,7 @@ What "public API" means for devcard, since it is not a library:
   template, `worker/wrangler.example.jsonc`, that `install.py` renders into the
   gitignored `worker/wrangler.jsonc`. For an existing deployment, re-run
   `python install.py` and delete the old `wrangler.toml` — see
-  [upgrading](docs/manual-setup.md#upgrading-an-existing-deployment).
+  [upgrading](https://github.com/augbastos/devcard/blob/beeb409ecb879ea2fb909111f9a6676ec1ed9f72/docs/manual-setup.md#upgrading-an-existing-deployment).
 - **Supported versions: Python 3.11+ and Node 22+.** Node 18 and 20 and Python
   3.9 are past end of life, and Wrangler itself requires Node 22. Each floor is
   defined once (`install.py`, `worker/package.json`), and tests keep CI, the

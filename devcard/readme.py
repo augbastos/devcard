@@ -1,4 +1,4 @@
-"""Static README hover pieces, ported from the legacy Worker's render-split.
+"""Static README hover pieces, split into one image per language.
 
 GitHub cannot hover inside SVG-in-img. Adjacent images with HTML titles can;
 their percentage widths and labels must be refreshed along with the data.
@@ -28,7 +28,7 @@ def enabled(cfg):
 def strip_layout(card):
     """Integer ten-thousandths of a percent, including both end caps.
 
-    Use the card legend's Other bucket. Like the Worker, give small targets
+    Use the card legend's Other bucket. Give small targets
     four pixels, paid for from larger slices; titles always state true shares.
     The right cap absorbs rounding so the row is exactly 100% wide.
     """
@@ -112,10 +112,7 @@ def build_block(repo, card, lang="en", layout="full"):
 
 
 def replace_block(readme, block):
-    """Replace only the marker contents, preserving LF/CRLF everywhere.
-
-    Shared with scripts/refresh_readme.py, the optional legacy Worker client.
-    """
+    """Replace only the marker contents, preserving LF/CRLF everywhere."""
     start, end = readme.find(START), readme.find(END)
     if start == -1 or end == -1 or end < start:
         raise ValueError(f"markers not found: the README needs {START} and {END} around the card")

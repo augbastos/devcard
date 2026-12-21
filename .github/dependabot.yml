@@ -1,6 +1,5 @@
 # Version updates, on top of the security updates enabled in the repository
-# settings. Two ecosystems, because those are the only dependencies there are:
-# the Worker's npm toolchain and the pinned Actions. The Python side is
+# settings. The pinned Actions are the only dependencies: the Python side is
 # stdlib-only.
 #
 # `cooldown` waits a week after a release before proposing it — a new version
@@ -8,24 +7,6 @@
 # updates are not delayed by it.
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /worker
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    ignore:
-      # @cloudflare/vitest-plugin declares a peer of vitest ^4. A major Vitest
-      # bump cannot install until the plugin supports it; the plugin's own
-      # update will say when.
-      - dependency-name: vitest
-        update-types: ["version-update:semver-major"]
-    groups:
-      # Wrangler, the Vitest plugin, workers-types and Vitest move together;
-      # updating one alone is how the lockfile ended up unresolvable before.
-      worker-toolchain:
-        patterns: ["*"]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

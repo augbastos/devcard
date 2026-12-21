@@ -35,7 +35,7 @@ def _load_worker_url():
     """Where this installation syncs to, or "" when nothing is configured.
 
     The DEVCARD_WORKER_URL environment variable wins, then
-    ~/.claude/devcard/worker-url, which install.py writes. There is deliberately
+    ~/.claude/devcard/worker-url. There is deliberately
     no built-in default: a default would be somebody else's Worker, and an
     unconfigured hook would post its token and activity there.
     """
@@ -490,8 +490,7 @@ def _init_db_schema(conn):
     # The syncer asks "what is still unsynced?" every ~20 seconds, and `events`
     # only ever grows. A partial index keeps that a lookup over the handful of
     # pending rows instead of a scan of the entire history — which is also why
-    # the table can be left to grow without a retention policy. See
-    # docs/retention.md.
+    # the table can be left to grow without a retention policy.
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_events_unsynced ON events(id) WHERE synced = 0"
     )

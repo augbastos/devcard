@@ -1,10 +1,7 @@
 name: CI
 
-# The product's own CI: the Python hook, installer and devcard package, and the
-# legacy Worker. Nothing here touches Cloudflare — the Worker suite runs in
-# workerd against a local D1 through @cloudflare/vitest-plugin — so no account
-# and no secret is involved, and a fork's pull request runs everything like any
-# other.
+# The product's own CI: the Python hook and the devcard package. No account and no
+# secret is involved, so a fork's pull request runs everything like any other.
 #
 # Every `uses:` is pinned to a full commit SHA, with the release it came from in
 # a comment. Dependabot (github-actions ecosystem) keeps both current.
@@ -121,11 +118,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor install.py enforces (a test keeps the two in step) and the
+        # The floor devcard/cli.py enforces (a test keeps the two in step) and the
         # newest release, on Linux and on Windows. Windows is not a courtesy:
-        # the capture hook detaches differently there, paths use backslashes and
-        # drive letters, and the token file is protected by an ACL instead of
-        # mode bits.
+        # the capture hook detaches differently there, and paths use backslashes
+        # and drive letters.
         os: [ubuntu, windows]
         python-version: ["3.11", "3.14"]
     steps:
@@ -211,51 +207,9 @@ jobs:
           site_dir="$("$venv_python" -c 'import os, devcard_lib; print(os.path.dirname(devcard_lib.__file__))')"
           "$venv_python" -S -c "import sys; sys.path.insert(0, sys.argv[1]); import devcard_lib, devcard_capture, devcard_sync, devcard_git_hook, install_git_hook, install_claude_hook; from devcard import publish" "$site_dir"
 
-  worker:
-    name: Worker (Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    strategy:
-      fail-fast: false
-      matrix:
-        # engines.node in worker/package.json (a test keeps the two in step),
-        # and the current LTS.
-        node-version: ["22", "24"]
-    defaults:
-      run:
-        working-directory: worker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: npm
-          cache-dependency-path: worker/package-lock.json
-
-      - name: Install the locked toolchain
-        # worker/.npmrc sets ignore-scripts, so no dependency's install script runs.
-        run: npm ci
-
-      - name: Typecheck the Worker and the tests
-        run: npm run typecheck
-
-      - name: Run the Worker test suite
-        # Ingest auth, payload validation, body/batch caps, event identity, the
-        # cache key, rendering, escaping and the rollup rebuild — against real
-        # workerd and a real local D1.
-        run: npm test
-
-      - name: Bundle the Worker as a deploy would
-        # Catches a Worker that typechecks and passes its tests but that
-        # Wrangler cannot bundle from the committed template.
-        run: npx wrangler deploy --dry-run --config wrangler.example.jsonc --outdir "$RUNNER_TEMP/bundle"
-
   ci-passed:
     name: CI passed
-    needs: [safety, secrets, dependencies, hook, python-lint, package, worker]
+    needs: [safety, secrets, dependencies, hook, python-lint, package]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 1

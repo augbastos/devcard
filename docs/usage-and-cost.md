@@ -9,7 +9,7 @@ opening its read-only HTTP views. Restart it to import newer transcript usage;
 Refresh reads newer database writes. Set `"usage": false` to skip scanning.
 Errors and incomplete-scan diagnostics go to local `errors.log`, with structural
 codes instead of transcript text or paths. A failed scan does not stop publishing.
-The capture hot path, Worker and D1 do not consume usage.
+The capture hot path does not consume usage.
 
 ## What is read
 
@@ -264,4 +264,3 @@ surface structural gaps; do not describe such results as complete accounting.
 - Public aggregates have no call identity and cannot deduplicate overlapping
   logs across machines. Each input set needs exclusive machine ownership.
 - Usage aggregates are separate from code `edit`/`write` and git `diff` events.
-  The legacy Worker has no usage ingestion or rendering contract.

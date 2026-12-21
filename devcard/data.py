@@ -2,16 +2,14 @@
 
 Two steps, kept apart because they run on different machines:
 
-1. `aggregate(conn)` folds THIS machine's events into one small dict — the same
-   rollups the Worker keeps in D1 (agg_language, agg_event_type, agg_day,
-   agg_totals, stats_snapshot). It is what gets published as this machine's
-   JSON file, so it is privacy-bound exactly like the old sync payload: built
+1. `aggregate(conn)` folds THIS machine's events into one small dict — totals
+   per language, event type and day. It is what gets published as this
+   machine's JSON file, so it is privacy-bound like the sync payload: built
    from SQL projections and the activity/usage export allowlists. It holds
    language names, fixed agent/model-family labels, counts, day keys,
    activity and cost estimates, and aggregate timestamps, never `project_key`.
 2. `card_data(aggregates, ...)` sums any number of those dicts (one per
-   machine) and derives what the renderer draws, mirroring loadCardData() in
-   worker/src/queries.ts.
+   machine) and derives what the renderer draws.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone

@@ -97,8 +97,8 @@ hostname, username or path. The JSON is built from SQL that names its columns
 and never selects `project_key`, and a test checks the pushed bytes for the
 project path, the hostname and the username.
 
-`card.svg` and `card-dark.svg` show what the Worker's card showed (below), with
-the date of the last change ("updated 2025-10-09") instead of "5min ago".
+`card.svg` and `card-dark.svg` show what is listed [below](#what-the-card-shows), with
+the date of the last change ("updated 2025-10-09").
 `agents` and `active_minutes` are published only with `consent.agents`; `usage`
 requires `consent.usage`. Both default to false. The optional card lines also
 require `card.show_agents` or `card.show_usage` (both default off); turning a
@@ -148,7 +148,7 @@ Disabling hover or revoking languages stops further README updates and removes
 hover files from the next generated data tree; it does not erase an existing
 README block, its history or cached images. Remove the block yourself if needed.
 
-What this publishes **beyond** the Worker's card: the per-machine split of those
+The machine files also publish what the card does not show: the per-machine split of those
 numbers, so how many machines you code on and how much on each, and lines per
 day as raw numbers rather than heatmap shades. Commits are authored as
 `devcard <devcard@devcard.invalid>`, not with your git identity.
@@ -172,15 +172,16 @@ Files read back from the branch are treated as untrusted: anything not in the
 expected format and shape is skipped, language names longer than 32 characters
 are dropped, and every string is XML-escaped when rendered.
 
-## The legacy Worker: what leaves your machine
+## Optional sync to a Worker you already run
 
-The legacy wire sends several categories together. Updated hooks hold events
+This only applies to a machine with `~/.claude/devcard/worker-url` or
+`DEVCARD_WORKER_URL` set. There is no default endpoint: without one, nothing is
+sent. The sync carries several categories together, so the hooks hold events
 locally unless `languages`, `activity`, `totals` and `repo_count` are all
-explicitly granted. There is no partial legacy sync. The public repository
+explicitly granted. There is no partial sync. The public repository
 count must be available; private repositories require their separate opt-in.
-The unchanged Worker may still serve data uploaded earlier; `unpublish` only
-removes the serverless Git branch, not historical Worker/D1 data. Retire that
-endpoint separately if it was previously configured.
+`devcard unpublish` only removes the Git branch, not what a Worker already
+stores; retire that endpoint separately.
 
 Each synced event is one row of exactly these fields:
 
@@ -202,20 +203,20 @@ the body.
 |---|---|---|
 | The fields above | ✅ | ✅ |
 | Repository **count** | computed locally, cached in `github-repos.json` | ✅ (one integer) |
-| Project names, working directories | ✅ | ❌ no column exists |
+| Project names, working directories | ✅ | ❌ |
 | File names, code content | ❌ never stored | ❌ |
 | Hostname, username, MAC address | ❌ never stored | ❌ |
 
 The sync payload is built from a SQL projection that cannot select the project
-column, and the D1 schema has nowhere to put one. The test suite asserts this on
-the serialized request bytes, not on a comment.
+column. The test suite asserts this on the serialized request bytes, not on a
+comment.
 
-Local data lives in `~/.claude/devcard/`. On macOS/Linux the installer restricts
-that directory to your account, because `events.db` holds the working
+The token is read from `DEVCARD_INGEST_TOKEN`, then from
+`~/.claude/devcard/token`. Keep that file readable by your account only. Malware
+running under your account can still read it and post events to your Worker.
+
+Local data lives in `~/.claude/devcard/`. `events.db` holds the working
 directories that are never sent.
-
-Cloudflare hosts the Worker, so it sees what any HTTPS host sees — including the
-IP address a sync comes from. The Worker does not read or store it.
 
 ## What the card shows
 
@@ -242,81 +243,21 @@ distinct local-root fallback remains available. Legacy machine counts of
 unknown visibility are omitted unless private counting is authorized. No
 GitHub token is published or sent to the Worker.
 
-## Where the token lives
-
-The ingest token is a Worker secret on the Cloudflare side. The hook needs a copy,
-and takes it from, in order:
-
-1. `DEVCARD_INGEST_TOKEN` in the environment;
-2. `~/.claude/devcard/token`, which the installer writes.
-
-The installer creates that file **owner-only**: mode `0600` from the moment it
-exists on macOS/Linux, and on Windows with inherited permissions removed and
-full control granted to your account alone (the platform's `icacls`). It is the
-only local copy; the installer used to write a second one into
-`worker/.dev.vars`, and no longer does. Re-running the installer rotates the
-token — the Worker secret first, the local copy only after that succeeded.
-
-**Why not the OS keychain.** The obvious upgrade is Python's
-[`keyring`](https://pypi.org/project/keyring/) (Windows Credential Manager,
-macOS Keychain, Secret Service). It was evaluated and not adopted:
-
-- the hook is standard library only and the syncer runs with `python -S`, which
-  keeps `site-packages` — where `keyring` would live — off the path. Adopting it
-  means a dependency install for every user and a slower hook process;
-- on headless Linux, CI and WSL there is often no Secret Service at all, so the
-  file would still be needed as a fallback — two storage paths to secure instead
-  of one;
-- what the keychain adds over an owner-only file is protection from other
-  processes running as *you* — and those can already read everything else devcard
-  keeps locally.
-
-What remains is accepted and stated: malware running under your account can read
-the token, and with it post events to your card. It cannot read anything back —
-ingest is write-only — and rotating the token (re-run the installer) cuts it off.
-
 ## Security model
 
 The card is built to be boring to attack.
 
 - **devcard adds no inbound surface on your machine.** The hook opens no ports.
-  Its only network traffic is HTTPS to *your* Worker, plus the local `gh` CLI's
-  own call to GitHub for the repository count. There is no default endpoint: an
-  unconfigured hook sends nothing.
-- **Ingest is locked down and fails closed.** `POST /ingest` answers `503` until
-  the secret exists, and `401` to a missing or wrong token, compared in constant
-  time. It enforces strict validation (types, ranges, an event-type allowlist, a
-  plausible timestamp window), caps a batch at 100 events and the body at 256 KB
-  — counted while reading, so a false `Content-Length` does not get around it —
-  and skips malformed events instead of storing them.
-- **Ingest is idempotent.** Events are keyed on `(source_id, client_event_id)`,
-  and only rows that were actually inserted reach the rollups, so a retried
-  batch is never counted twice.
-- **The public endpoint is read-only aggregate data.** `GET /svg` runs fixed,
-  parameterized SQL over rollup tables. The `user` parameter is only ever
-  *compared* against your configured username — never used in a query or a fetch.
+  `devcard serve` listens on 127.0.0.1 only, and only while you run it.
 - **Rendering is injection-safe.** Every dynamic string (badge labels, repo names,
-  notes, tooltips) is XML-escaped. The SVG contains no script, and its response
-  carries `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';
-  img-src data:` and `X-Content-Type-Options: nosniff`, so a card opened directly
-  as a document could not run or load anything even if escaping ever failed.
-- **Query parameters cannot reach an inherited property.** `?theme=`, `?lang=`
-  and `?layout=` are resolved with own-property lookups, so `?theme=constructor`
-  falls back to the default instead of resolving `Object.prototype.constructor`.
-- **Deployment config is not in git.** The database id, username and timezone
-  live in the gitignored `worker/wrangler.jsonc`; the repository tracks a
-  template.
+  notes, tooltips) is XML-escaped, and the SVG contains no script.
 
 ## Supply chain
 
-- The Worker's toolchain is installed with `npm ci` from a lockfile, with
-  dependency install scripts disabled (`worker/.npmrc`). Nothing from npm ships
-  to production except what Wrangler bundles from `worker/src`, which has no
-  runtime dependencies.
-- The Python side has no third-party dependencies, except `tzdata` on Windows
+- devcard has no third-party dependencies, except `tzdata` on Windows
   (an IANA time-zone database, which Windows does not ship).
 - Every GitHub Action is pinned to a commit SHA, and the Gitleaks image to a
-  digest. Dependabot proposes updates to npm packages and Actions after a
+  digest. Dependabot proposes updates to Actions after a
   seven-day cooldown; security updates are not delayed.
 - Pull requests run dependency review, Gitleaks over the full history, and
   CodeQL. GitHub secret scanning and push protection are enabled on the

@@ -1,8 +1,8 @@
-"""Number and string formatting that matches what the TypeScript renderer prints.
+"""Number and string formatting that matches what JavaScript prints.
 
-The Python renderer is held to golden SVGs produced by the Worker's renderer
-(tests/golden/), so every number has to come out exactly as JavaScript would
-write it. Python's defaults differ in four places that matter here:
+The renderer was ported from TypeScript and its golden SVGs (tests/golden/) keep
+that output, so every number has to come out exactly as JavaScript would write
+it. Python's defaults differ in four places that matter here:
 
 - ``str(6.0)`` is ``"6.0"``; JavaScript's ``String(6)`` is ``"6"``.
 - ``round()`` rounds half to even; ``Math.round`` rounds half up.

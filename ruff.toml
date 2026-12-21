@@ -1,4 +1,4 @@
-# Lint for the stdlib-only Python side (hook/, scripts/, install.py). Ruff's
+# Lint for the stdlib-only Python side (hook/, devcard/, scripts/). Ruff's
 # default correctness rules plus bugbear: real defects, not style. Formatting
 # is not enforced.
 target-version = "py311"

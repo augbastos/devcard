@@ -203,13 +203,15 @@ class DocumentationTest(unittest.TestCase):
 
 class VersionFloorTest(unittest.TestCase):
     def test_every_python_floor_agrees(self):
-        sys.path.insert(0, ROOT)
-        import install
-
-        self.assertEqual(cli.MIN_PYTHON, install.MIN_PYTHON)
-        with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
-            project = tomllib.load(f)["project"]
-        self.assertEqual(project["requires-python"], ">={}.{}".format(*cli.MIN_PYTHON))
+        floor = "{}.{}".format(*cli.MIN_PYTHON)
+        for path, mention in (
+            ("pyproject.toml", f'requires-python = ">={floor}"'),
+            ("ruff.toml", f'target-version = "py{floor.replace(".", "")}"'),
+            ("README.md", f"Python {floor}+"),
+            (".github/workflows/ci.yml", f'python-version: ["{floor}"'),
+        ):
+            with self.subTest(path), open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                self.assertIn(mention, f.read())
 
     def test_the_package_ships_every_hook_module(self):
         with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:

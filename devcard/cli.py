@@ -20,7 +20,7 @@ from .render import LAYOUTS
 from .strings import STRINGS
 from .themes import THEMES
 
-# The oldest Python the suites run on. install.py, pyproject.toml, CI and the
+# The oldest Python the suites run on. pyproject.toml, ruff.toml, CI and the
 # README carry the same number; tests/test_cli.py holds them together.
 MIN_PYTHON = (3, 11)
 
