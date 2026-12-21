@@ -475,7 +475,8 @@ class TestHookInstallation(GitRepoCase):
 
     def test_finds_a_repository_with_a_non_ascii_path(self):
         repo = self.make_repo("projeto ação")
-        self.assertEqual(installer.find_repos(repo), [os.path.normpath(repo)])
+        found = [os.path.normcase(os.path.realpath(p)) for p in installer.find_repos(repo)]
+        self.assertEqual(found, [os.path.normcase(os.path.realpath(repo))])
 
     def test_respects_core_hookspath(self):
         # `.git/hooks/post-commit` is simply not where this repo's hooks live.
