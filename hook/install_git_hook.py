@@ -22,12 +22,15 @@ sets `core.hooksPath` — `git rev-parse --git-path hooks/post-commit` is right
 for all of them.
 """
 import os
+import re
 import stat
 import subprocess
 import sys
 
 HOOK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "devcard_git_hook.py")
 MARKER = "# devcard-hook"
+# The command `hook_line` writes, or wrote in an earlier version, wherever it sits in its line.
+OUR_COMMAND = re.compile(r'"[^"\n]+"(?: -S)? "[^"\n]*devcard_git_hook\.py" >/dev/null 2>&1 &  ' + re.escape(MARKER))
 SHELL_SHEBANGS = ("sh", "bash", "dash", "zsh", "ksh", "ash")
 
 
@@ -143,9 +146,8 @@ def install_into(hook_path):
         except OSError as exc:
             return f"unreadable ({exc.strerror})"
         if MARKER in content:
-            repointed = "\n".join(hook_line().rstrip("\n") if MARKER in line else line
-                                  for line in content.split("\n"))
-            if repointed == content:
+            repointed = OUR_COMMAND.sub(lambda _match: hook_line().rstrip("\n"), content)
+            if repointed == content or not shebang_is_shell(content):
                 return "already installed"
             content, status = repointed, "updated"
         elif not shebang_is_shell(content):
@@ -217,6 +219,8 @@ def main(argv=None):
             uninstall = True
             argv.remove(flag)
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # a path the console cannot show must not stop the run
     if not argv:
         print(__doc__)
         return 2

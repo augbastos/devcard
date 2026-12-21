@@ -74,6 +74,8 @@ that batch back and the next scan resumes from the last one. Transcripts are
 read and decoded between transactions, so the capture hook, which writes to
 the same database, never waits for a whole scan. An unreadable or concurrently
 replaced file is diagnosed and skipped; the other files are still scanned.
+When two scans run at once, the one that finds a newer cursor leaves that file
+to the other.
 Savepoints preserve a transaction already owned by the caller.
 
 ## What stays on the machine

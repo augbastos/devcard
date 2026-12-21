@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -681,6 +682,47 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(capture.execute("SELECT count(*) FROM events").fetchone(), (3,))
         self.assertEqual(capture.execute("SELECT count(*) FROM usage_calls").fetchone(), (3,))
 
+    def test_a_batch_waits_for_a_capture_that_is_still_writing(self):
+        # SQLite never waits to turn a read transaction into a write one.
+        path = self.write("one.jsonl", [claude()])
+        database = self.root / "events.db"
+        conn = sqlite3.connect(database)
+        capture = sqlite3.connect(database, check_same_thread=False)
+        self.addCleanup(conn.close)
+        self.addCleanup(capture.close)
+        original, timers = usage.iter_jsonl, []
+
+        def capture_starts_after_reading(source, **kwargs):
+            yield from original(source, **kwargs)
+            capture.execute("BEGIN IMMEDIATE")
+            timers.append(threading.Timer(0.2, capture.commit))
+            timers[0].start()
+
+        with mock.patch.object(usage, "iter_jsonl", side_effect=capture_starts_after_reading):
+            try:
+                self.assertEqual(usage.scan_usage([path], conn, agent="claude").calls_updated, 1)
+            finally:
+                timers[0].join()
+
+    def test_two_scanners_at_once_never_count_a_codex_response_twice(self):
+        path = self.write("shared.jsonl", [session(), context(), response(), snapshot(tokens(), last=tokens())])
+        database = self.root / "events.db"
+        first, second = sqlite3.connect(database), sqlite3.connect(database)
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        original = usage._scan_file
+
+        def other_scanner_wins(*args):
+            with mock.patch.object(usage, "_scan_file", original):
+                usage.scan_usage([path], second, agent="codex")
+            return original(*args)
+
+        with mock.patch.object(usage, "_scan_file", side_effect=other_scanner_wins):
+            report = usage.scan_usage([path], first, agent="codex")
+        self.assertFalse(report.incomplete)
+        self.assertEqual(total(usage.read_usage(first), "input_tokens"), 100)
+        self.assertEqual(usage.scan_usage([path], first, agent="codex").lines, 0)
+
     def test_unchanged_files_are_neither_opened_nor_rewritten(self):
         paths = [self.write("one.jsonl", [claude()]), self.write("two.jsonl", [claude("two", "two")])]
         self.scan(paths)
@@ -760,6 +802,18 @@ class ScanTests(unittest.TestCase):
         self.assertEqual((report.lines, report.diagnostics, report.incomplete), (2, {}, False))
         self.assertEqual(self.rows()[0].output_tokens, 20)
 
+    def test_model_replay_clears_false_revision_gaps_but_no_other(self):
+        path = self.write("replay.jsonl", [claude(model="claude-opus-5")])
+        with mock.patch.object(usage, "_MODELS", {k: v for k, v in usage._MODELS.items() if k != "claude-opus-5"}):
+            self.scan([path])
+        file_key = self.conn.execute("SELECT file_key FROM usage_files").fetchone()[0]
+        # Earlier versions recorded the first code on every replay.
+        for code in ("decreasing_claude_revision", "unverified_codex_baseline"):
+            self.conn.execute("INSERT INTO usage_diagnostics VALUES (?, 0, ?, 1)", (file_key, code))
+        self.assertTrue(self.scan([path]).incomplete)
+        self.assertEqual(self.conn.execute("SELECT code FROM usage_diagnostics").fetchall(),
+                         [("unverified_codex_baseline",)])
+
     def test_schema_and_scan_preserve_caller_transaction(self):
         self.conn.execute("CREATE TABLE existing_events (value INTEGER)")
         self.conn.execute("INSERT INTO existing_events VALUES (42)")
@@ -809,6 +863,27 @@ class ScanTests(unittest.TestCase):
         self.assertEqual([row.date for row in rows], ["2026-10-13"])
         self.assertEqual(total(rows, "input_tokens"), 2 * 100)
         self.assertEqual(self.conn.execute("SELECT call_count FROM usage_aggregates").fetchall(), [(2,)])
+
+    def test_an_interrupted_timezone_change_is_finished_by_the_next_scan(self):
+        path = self.write("zones.jsonl", [claude(str(n), str(n), timestamp="2026-10-13T23:30:00Z") for n in range(3)])
+        ahead = timezone(timedelta(hours=2))
+        self.scan([path])
+        self.conn.commit()
+        adjust, calls = usage._adjust_bucket, []
+
+        def fail_on_second_call(*args):
+            calls.append(args)
+            if len(calls) == 3:
+                raise sqlite3.OperationalError("synthetic_interruption")
+            adjust(*args)
+
+        with mock.patch.object(usage, "_adjust_bucket", side_effect=fail_on_second_call), \
+                mock.patch.object(usage, "REBUCKET_ROWS", 1), self.assertRaises(sqlite3.OperationalError):
+            self.scan([path], tz=ahead)
+        self.assertEqual({row.date for row in self.rows()}, {"2026-10-13", "2026-10-14"})
+        for tz, date in ((timezone.utc, "2026-10-13"), (ahead, "2026-10-14")):
+            self.scan([path], tz=tz)
+            self.assertEqual([(row.date, row.input_tokens) for row in self.rows()], [(date, 300)])
 
     def test_malformed_and_oversized_complete_lines_advance_and_report(self):
         path = self.root / "malformed.jsonl"

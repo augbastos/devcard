@@ -442,7 +442,8 @@ class TestHookInstallation(GitRepoCase):
         # A moved clone or a new Python: the old line fails silently forever.
         repo = self.make_repo()
         hook = installer.hook_path_for(repo)
-        before = b'#!/bin/sh\necho caf\xe9\n"/old/python" -S "/old/devcard_git_hook.py" &  # devcard-hook\necho after\n'
+        before = (b'#!/bin/sh\necho caf\xe9\n"/old/python" "/old/devcard_git_hook.py" >/dev/null 2>&1 &  # devcard-hook\n'
+                  b'echo after\n')
         os.makedirs(os.path.dirname(hook), exist_ok=True)
         with open(hook, "wb") as f:
             f.write(before)
@@ -454,6 +455,23 @@ class TestHookInstallation(GitRepoCase):
         self.assertEqual(installer.uninstall_from(hook), "line removed")
         with open(hook, "rb") as f:
             self.assertEqual(f.read(), b"#!/bin/sh\necho caf\xe9\necho after\n")
+
+    def test_a_line_the_user_wrapped_is_not_broken(self):
+        # The installer asks for the line to be added by hand to a hook that is
+        # not a shell script, so there it lives inside other code.
+        old = '"/old/python" -S "/old/devcard_git_hook.py" >/dev/null 2>&1 &  # devcard-hook'
+        hook = os.path.join(self.base, "post-commit")
+        for before, status, after in (
+            (f"#!/usr/bin/env python3\nos.system('{old}')\n", "already installed", None),
+            (f'#!/bin/sh\n[ -z "$CI" ] && {old}\n', "updated",
+             f'#!/bin/sh\n[ -z "$CI" ] && {installer.hook_line()}'),
+        ):
+            with self.subTest(before=before):
+                with open(hook, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(before)
+                self.assertEqual(installer.install_into(hook), status)
+                with open(hook, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), after or before)
 
     def test_finds_a_repository_with_a_non_ascii_path(self):
         repo = self.make_repo("projeto ação")

@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import secrets
 import sqlite3
+import time
 
 
 COST_LABEL = (
@@ -34,6 +35,7 @@ PRICES_PATH = next((p for p in (_HERE / "devcard" / "prices.json", _HERE.parent 
                     if p.exists()), _HERE.parent / "devcard" / "prices.json")
 MAX_LINE_BYTES = 4 * 1024 * 1024
 BATCH_BYTES = 4 * 1024 * 1024
+REBUCKET_ROWS = 2000
 
 # Exact spellings only. A free-form model field can itself carry private text.
 _MODELS = {
@@ -557,14 +559,22 @@ def _adjust_bucket(conn, row, sign):
 
 
 def _rebucket(conn, tz):
-    """Move every stored call to its day in a new timezone; daily buckets never mix two zones."""
-    for row in _rows(conn, "SELECT * FROM usage_calls"):
-        date = _timestamp(row["timestamp"]).astimezone(tz).date().isoformat()
-        if date != row["date"]:
-            _adjust_bucket(conn, row, -1)
-            row["date"] = date
-            conn.execute("UPDATE usage_calls SET date=? WHERE call_key=?", (date, row["call_key"]))
-            _adjust_bucket(conn, row, 1)
+    """Move every stored call to its day in a new timezone, in short transactions."""
+    moved = []
+    for key, timestamp, old_date in conn.execute("SELECT call_key, timestamp, date FROM usage_calls").fetchall():
+        date = _timestamp(timestamp).astimezone(tz).date().isoformat()
+        if date != old_date:
+            moved.append((date, key))
+    for start in range(0, len(moved), REBUCKET_ROWS):
+        if start:
+            time.sleep(0.12)  # SQLite does not queue writers: a waiting one looks again every 100 ms.
+        with _transaction(conn):
+            for date, key in moved[start:start + REBUCKET_ROWS]:
+                for row in _rows(conn, "SELECT * FROM usage_calls WHERE call_key=?", (key,)):
+                    _adjust_bucket(conn, row, -1)
+                    row["date"] = date
+                    conn.execute("UPDATE usage_calls SET date=? WHERE call_key=?", (date, key))
+                    _adjust_bucket(conn, row, 1)
 
 
 def _store_call(conn, call, tz, prices):
@@ -687,15 +697,24 @@ def _fingerprints(path, offset):
 
 
 @contextmanager
-def _savepoint(conn):
-    """One atomic step. It commits unless the caller already owns a transaction."""
-    conn.execute("SAVEPOINT usage_step")
+def _transaction(conn):
+    """One atomic step: its own transaction, or a savepoint inside the caller's.
+
+    IMMEDIATE, because SQLite waits for a busy writer only when a transaction
+    starts by writing. One that reads first fails at once with "database is
+    locked" if the capture hook is writing.
+    """
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT usage_step" if nested else "BEGIN IMMEDIATE")
     try:
         yield
-        conn.execute("RELEASE SAVEPOINT usage_step")
+        conn.execute("RELEASE SAVEPOINT usage_step" if nested else "COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK TO SAVEPOINT usage_step")
-        conn.execute("RELEASE SAVEPOINT usage_step")
+        if nested:
+            conn.execute("ROLLBACK TO SAVEPOINT usage_step")
+            conn.execute("RELEASE SAVEPOINT usage_step")
+        else:
+            conn.rollback()
         raise
 
 
@@ -726,12 +745,17 @@ def scan_usage(paths: Iterable[Path], conn: sqlite3.Connection, *, agent: str,
         raise ValueError("explicit_timezone_required")
     prices = load_prices() if prices is None else prices
     report = ScanReport()
-    with _savepoint(conn):
+    with _transaction(conn):
         ensure_usage_schema(conn)
         zone = getattr(tz, "key", str(tz))
         conn.execute("INSERT OR IGNORE INTO usage_meta VALUES ('timezone', ?)", (zone,))
-        if conn.execute("SELECT value FROM usage_meta WHERE key='timezone'").fetchone()[0] != zone:
-            _rebucket(conn, tz)
+        moving = conn.execute("SELECT value FROM usage_meta WHERE key='timezone'").fetchone()[0] != zone
+        if moving:
+            # No zone while calls move: an interrupted change starts over, even back to the old zone.
+            conn.execute("UPDATE usage_meta SET value='' WHERE key='timezone'")
+    if moving:
+        _rebucket(conn, tz)
+        with _transaction(conn):
             conn.execute("UPDATE usage_meta SET value=? WHERE key='timezone'", (zone,))
     model_fingerprint = _model_table_fingerprint()
     salt = bytes.fromhex(conn.execute("SELECT value FROM usage_meta WHERE key='salt'").fetchone()[0])
@@ -799,13 +823,18 @@ def _scan_file(path, conn, cursors, agent, tz, prices, salt, model_fingerprint, 
     state.seen_responses = set() if replay else {row[0] for row in conn.execute(
         "SELECT call_key FROM usage_file_responses WHERE file_key=? AND generation=?", (file_key, generation))}
     started = False
+    position = (old["generation"], old["offset"]) if old else None
     for batch, last in _batches(iter_jsonl(path, offset=offset, limit=stat.st_size)):
-        with _savepoint(conn):
+        with _transaction(conn):
+            if conn.execute("SELECT generation, offset FROM usage_files WHERE file_key=?",
+                            (file_key,)).fetchone() != position:
+                return  # Another scanner is reading this file: its state, not ours, matches the database.
             if replay and not started:
                 conn.execute("DELETE FROM usage_file_responses WHERE file_key=?", (file_key,))
-                if not rotated:
-                    # The same content is about to report its own gaps again.
-                    conn.execute("DELETE FROM usage_diagnostics WHERE file_key=?", (file_key,))
+                # Earlier versions recorded these two for every replay. A real
+                # one is about to be recorded again.
+                conn.execute("""DELETE FROM usage_diagnostics WHERE file_key=? AND code IN
+                    ('decreasing_claude_revision', 'conflicting_claude_model_revision')""", (file_key,))
             for located in batch:
                 report.lines += 1
                 offset = located.end
@@ -867,12 +896,13 @@ def _scan_file(path, conn, cursors, agent, tz, prices, salt, model_fingerprint, 
                               stat.st_mtime_ns, state.dump()))
                 conn.execute("INSERT OR REPLACE INTO usage_meta VALUES (?, ?)",
                              ("model_file:" + file_key, model_fingerprint))
+                position = (generation, offset)
         started = True
 
 
 def reprice_usage(conn: sqlite3.Connection, prices: PriceTable):
     """Explicit local repricing, atomic with the aggregate adjustment."""
-    with _savepoint(conn):
+    with _transaction(conn):
         for row in _rows(conn, "SELECT * FROM usage_calls"):
             call = UsageCall(row["call_key"], row["agent"], _timestamp(row["timestamp"]), row["model"],
                              *(row[name] for name in TOKEN_FIELDS), row["cache_write_5m_tokens"],
