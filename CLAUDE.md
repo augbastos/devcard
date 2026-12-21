@@ -133,8 +133,8 @@ the README, `ruff.toml`'s target version or `pyproject.toml` disagree.
 
 - `main` is protected: pull request, squash merge, required checks (`Safety`,
   `CI passed`). No direct pushes, no force pushes.
-- Every pull request carries an AI-use disclosure: tick a box in the template or add
-  an `Assisted-by:` trailer.
+- Every pull request carries an AI-use disclosure: tick the AI-use box in the
+  template. Disclosure goes only through the template checkbox, never a commit trailer.
 - Actions are pinned by commit SHA with the version in a comment; keep it that way.
 - Never commit `worker/` (a clone from before it was removed may still hold a
   deployment's config), `.dev.vars*`, `.env*`, `*.db` or `docs/superpowers/`.
