@@ -134,7 +134,7 @@ class Init:
             # here, so changing to git mode cannot leave both capturers active.
             if os.path.exists(SETTINGS_PATH):
                 import json
-                from install_claude_hook import write_settings
+                from install_claude_hook import is_capture_hook, write_settings
 
                 try:
                     with open(SETTINGS_PATH, encoding="utf-8") as f:
@@ -142,8 +142,7 @@ class Init:
                     post = (settings.get("hooks") or {}).get("PostToolUse") or []
                     kept = []
                     for entry in post:
-                        hooks = [h for h in entry.get("hooks", [])
-                                 if "devcard_capture" not in str(h.get("command", ""))]
+                        hooks = [h for h in entry.get("hooks", []) if not is_capture_hook(h)]
                         if hooks or not entry.get("hooks"):
                             kept.append({**entry, "hooks": hooks})
                     if kept != post:

@@ -51,6 +51,17 @@ class InitTest(TempDirTest):
             self.assertEqual(settings["hooks"]["PostToolUse"], [other])
             self.assertTrue(settings["other-setting"])
 
+    def test_switch_to_git_removes_an_entry_with_separate_args(self):
+        entry = {"matcher": "Edit", "hooks": [
+            {"type": "command", "command": "/v/python", "args": ["/v/devcard_capture.py"]}]}
+        with Home(self.tmp, "a"):
+            os.makedirs(os.path.dirname(cli.SETTINGS_PATH), exist_ok=True)
+            with open(cli.SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump({"hooks": {"PostToolUse": [entry]}}, f)
+            self.capture("git")
+            with open(cli.SETTINGS_PATH, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["hooks"]["PostToolUse"], [])
+
     def test_switch_git_to_claude_reactivates_one_capture_hook_and_silences_git(self):
         import devcard_git_hook as githook
 

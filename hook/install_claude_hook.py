@@ -6,6 +6,7 @@ Used by both installers: `devcard init` (the serverless card) and install.py
 """
 import json
 import os
+import shlex
 import shutil
 
 
@@ -34,6 +35,11 @@ def write_settings(path, settings):
     write_atomic(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 
 
+def is_capture_hook(hook):
+    """Whether a hook entry runs devcard's capture, as one command line or with separate `args`."""
+    return "devcard_capture" in f"{hook.get('command', '')} {hook.get('args', '')}"
+
+
 def register_claude_hook(settings_path, command):
     """Add devcard's PostToolUse entry, or repoint the one already there.
 
@@ -58,10 +64,14 @@ def register_claude_hook(settings_path, command):
     before = json.dumps(post)
     status = "registered"
     for entry in post:
-        ours = [hook for hook in entry.get("hooks", []) if "devcard_capture" in str(hook.get("command", ""))]
+        ours = [hook for hook in entry.get("hooks", []) if is_capture_hook(hook)]
         for hook in ours:
             status = "updated"
-            hook["command"] = command
+            if hook.get("args"):
+                hook["command"], script = shlex.split(command)
+                hook["args"] = [script if "devcard_capture" in str(arg) else arg for arg in hook["args"]]
+            else:
+                hook["command"] = command
             if hook.get("timeout") == OLD_TIMEOUT:
                 hook["timeout"] = TIMEOUT
         # A matcher shared with someone else's hook is not ours to widen.

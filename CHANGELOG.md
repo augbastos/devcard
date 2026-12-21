@@ -34,6 +34,9 @@ What "public API" means for devcard, since it is not a library:
 
 ### Fixed
 
+- `devcard init` recognizes a Claude Code hook entry that uses separate `args`.
+  It used to add a second entry, which counted every edit twice, and switching
+  to `git` mode left that entry in place.
 - Events captured during a usage scan are no longer lost to "database is
   locked". A scan held one write transaction over every transcript; it now
   writes in short batches, skips unchanged files without opening them, resumes
