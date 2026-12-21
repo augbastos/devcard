@@ -41,7 +41,7 @@ DEVCARD_HOME = os.path.normpath(os.path.expanduser("~/.claude/devcard"))
 SETTINGS_PATH = os.path.normpath(os.path.expanduser("~/.claude/settings.json"))
 
 # The oldest Python CI runs the suites on (a test holds the two together).
-# 3.10 reaches end of life in October 2026.
+# 3.10 reached end of life in October 2026.
 MIN_PYTHON = (3, 11)
 TOTAL_STEPS = 8
 

@@ -34,6 +34,29 @@ What "public API" means for devcard, since it is not a library:
 
 ### Fixed
 
+- Events captured during a usage scan are no longer lost to "database is
+  locked". A scan held one write transaction over every transcript; it now
+  writes in short batches, skips unchanged files without opening them, resumes
+  after an interruption, and skips an unreadable file instead of stopping.
+- Changing the timezone moves recorded usage to the new days instead of
+  stopping usage scans for good, and replaying transcripts no longer reports
+  accounting gaps that the transcripts do not have.
+- `git` mode counts files with non-ASCII names, spaces or a new name, ignores
+  personal `git diff` settings, and measures UTF-8 bytes on every platform.
+  Re-running `install_git_hook.py` repoints a line left by a moved clone or an
+  old Python, finds repositories under non-ASCII paths, and preserves bytes
+  that are not UTF-8 in an existing hook.
+- The Claude Code hook is registered with a 15-second timeout. It was 3000,
+  which Claude Code reads as 50 minutes. Commits made through the PowerShell
+  tool count, and so does a new commit in the same command as an amend. Run
+  `devcard init` again to upgrade an existing entry.
+- Updating Claude Code's `settings.json` keeps a symlink, the file's
+  permissions and non-ASCII text.
+- `devcard render` and `publish` name an unknown timezone, and `status` and
+  `privacy` survive a damaged state file, instead of ending in a traceback.
+- A failing legacy Worker is logged once an hour instead of on every attempt.
+- The legacy Worker's `/svg` redirects to its own owner's published card. It
+  always redirected to the maintainer's, and `install.py` announced a live card.
 - Prevent rounded language percentages from granting a false polyglot badge.
   Counts retain the inclusive 1% threshold; rounded percentages require more
   than 1.0%, conservatively across sources, without publishing additional data.
@@ -45,6 +68,13 @@ What "public API" means for devcard, since it is not a library:
 - README hover block renders as one card: a light/dark body without the
   language bar or bottom edge joins directly to the hover strip in `full`
   and `wide`. Other layouts retain the normal single-image embed.
+
+### Security
+
+- The local dashboard refuses to be loaded by other origins
+  (`Cross-Origin-Resource-Policy: same-origin`).
+- Update `semver` in the Worker's development toolchain
+  ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
 
 ### Added
 
