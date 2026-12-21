@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Register devcard's capture hook in Claude Code's settings.json.
 
-Used by both installers: `devcard init` (the serverless card) and install.py
-(the legacy Worker). Kept beside the hook so a pipx install carries it.
+Used by `devcard init`. Kept beside the hook so a pipx install carries it.
 """
 import json
 import os

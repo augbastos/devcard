@@ -1,15 +1,10 @@
 __pycache__/
 *.pyc
 node_modules/
-.wrangler/
 *.db
 
-# Deployment config and local secrets. install.py renders wrangler.jsonc from
-# the tracked wrangler.example.jsonc; the other two names are what Wrangler
-# would also read, so an old or hand-made copy can never be committed either.
-worker/wrangler.jsonc
-worker/wrangler.json
-worker/wrangler.toml
+# Local secrets, and what a clone from before the Worker was removed still holds.
+worker/
 .dev.vars*
 .env*
 

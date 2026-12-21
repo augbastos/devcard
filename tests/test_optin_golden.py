@@ -1,4 +1,4 @@
-"""Python-only snapshots for optional card lines; Worker fixtures stay unchanged."""
+"""Snapshots for the optional card lines."""
 from dataclasses import replace
 import hashlib
 import unittest

@@ -1,4 +1,4 @@
-"""Palettes. A port of worker/src/themes.ts — keep the two in step.
+"""Palettes.
 
 `default` is light with an automatic dark override (prefers-color-scheme); the
 named themes are single-look on purpose.

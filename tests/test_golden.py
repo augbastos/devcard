@@ -1,12 +1,9 @@
 """The Python renderer against deliberately generated golden SVGs.
 
-worker/test/golden.test.ts sends each fixture's events through the Worker's real
-/ingest, renders every listed variant through /svg with the clock pinned, and
-writes tests/golden/. This test puts the same events into a real hook database
-(hook/devcard_lib.init_db), builds the rollups with devcard.data, renders with
-devcard.render, and compares. Full/wide now use Python-generated readme/ goldens;
-the original Worker references remain untouched for its historical geometry.
-Whitespace is normalised; nothing else is.
+Puts each fixture's events into a real hook database (hook/devcard_lib.init_db),
+builds the rollups with devcard.data, renders every listed variant with
+devcard.render, and compares. Whitespace is normalised; nothing else is.
+scripts/regenerate_goldens.py writes the files.
 """
 import json
 import os
@@ -24,11 +21,6 @@ with open(os.path.join(GOLDEN_DIR, "fixtures.json"), encoding="utf-8") as _f:
 
 def golden_name(v):
     return f"{v['fixture']}/{v['layout']}-{v['theme']}-{v['lang']}{'-all' if v.get('langs') == 'all' else ''}.svg"
-
-
-def python_golden_name(v):
-    name = golden_name(v)
-    return f"readme/{name}" if v["layout"] in ("full", "wide") else name
 
 
 def normalise(svg):
@@ -52,8 +44,6 @@ def aggregate_for(name, tmp):
                              consent=config.FULL_CONSENT)
     finally:
         conn.close()
-    # The Worker stamps updated_at when the repo count arrives; a fixture with
-    # no sync has none.
     agg["updated_at"] = fixture["updated_at"]
     return agg
 
@@ -72,7 +62,7 @@ class GoldenTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             aggs = {name: aggregate_for(name, tmp) for name in GOLDEN["fixtures"]}
             for v in GOLDEN["variants"]:
-                name = python_golden_name(v)
+                name = golden_name(v)
                 with self.subTest(name):
                     card = card_for(v["fixture"], v["lang"], aggs[v["fixture"]])
                     got = render.render(card, v["theme"], v["lang"], v["layout"], now=GOLDEN["now"],

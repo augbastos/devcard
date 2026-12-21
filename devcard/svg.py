@@ -1,7 +1,6 @@
 """Shared SVG pieces: icons, colours, escaping, number formats, the language bar.
 
-A port of worker/src/svg-utils.ts and worker/src/language-bar.ts. Output is
-held byte-for-byte to the Worker's by tests/test_golden.py, which is why the
+Ported from TypeScript. tests/test_golden.py pins the output, which is why the
 arithmetic below keeps JavaScript's operation order and goes through jsfmt.
 """
 from datetime import datetime, timezone

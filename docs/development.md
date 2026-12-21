@@ -7,14 +7,9 @@ python scripts/run_tests.py                            # all Python modules, par
 python -m unittest discover -s hook -p "test_*.py"    # hook, git integration, installer
 python -m unittest discover -s tests -t .              # devcard package: renderer, publish, init
 pipx run ruff==0.16.7 check .                          # Python lint (rules in ruff.toml)
-
-cd worker
-npm ci                                                 # the locked toolchain
-npm run typecheck                                      # src and test
-npm test                                               # Worker, in workerd + local D1
 ```
 
-The Python side is standard library only, so there is nothing to install for it
+devcard is standard library only, so there is nothing to install for it
 (on Windows, `pip install tzdata` for the tests that render in a fixed timezone).
 `python -m devcard ...` runs the command line from a checkout.
 
@@ -25,53 +20,31 @@ and process-local mocks cannot leak into another module. The runner prints
 per-module elapsed time and fails if any module fails or cannot start. Use
 `python scripts/run_tests.py --jobs 1` for a sequential timing comparison.
 The OS/runtime matrix stays unchanged; `CI passed` aggregates all CI jobs. Dependency
-caches use the pinned CI requirements and the Worker's npm lockfile; only
+caches use the pinned CI requirements; only
 superseded pull-request runs are cancelled.
 
 ## Golden files
 
-`tests/golden/` holds the original 46 SVGs rendered by the legacy Worker's TypeScript renderer,
-and `tests/golden/fixtures.json` the events they were rendered from.
-`worker/test/golden.test.ts` sends those events through the Worker's real
-`/ingest` and renders every listed variant through `/svg` with the clock pinned;
-`tests/test_golden.py` loads the same events into a real hook database and
-renders them with `devcard/`. Compact Python layouts still compare against the
-same files (normalising whitespace). Python `full` and `wide` now use a 712px
-README canvas and compare against separately generated SVGs in
-`tests/golden/readme/`. The original files remain the Worker's references.
+`tests/golden/` holds 46 reference SVGs, and `tests/golden/fixtures.json` the
+events and variants behind them. `tests/test_golden.py` loads the events into a
+real hook database, renders every variant with the clock pinned, and compares
+(normalising whitespace).
 
-Regenerate references deliberately after a renderer change:
+After a deliberate renderer change, rewrite them from the repository root and
+commit them with it:
 
 ```bash
-cd worker && npx vitest run test/golden.test.ts -u    # rewrite tests/golden/ from the Worker
-python scripts/regenerate_readme_goldens.py          # from repo root: Python full/wide + opt-in hashes
+python scripts/regenerate_goldens.py    # every SVG, plus the hashes of the opt-in lines
 ```
-
-Include regenerated files together with the matching renderer change. The
-Python generator leaves all legacy references untouched.
-
-The Worker suite runs inside workerd against a real local D1 through
-[`@cloudflare/vitest-plugin`](https://developers.cloudflare.com/workers/testing/vitest-integration/),
-so ingest, the unique index, the cache key, the split card's geometry and the
-rollup rebuild are exercised by the engine production uses. It reads the
-tracked `wrangler.example.jsonc`, with the token, username and timezone fixed in
-`vitest.config.mts`: no Cloudflare account, secret or network access is
-involved, and a local `.dev.vars` cannot change what a test sees. github.com is
-stubbed at the outbound boundary; anything unexpected comes back as a 599.
 
 The Python suite builds throwaway git repositories and runs real `git` against
 them — the merge and hook-installation behaviour it pins is behaviour of git,
 which a mock would only have agreed with. Publishing uses temporary bare
 repositories; hook integration covers merges, worktrees, `core.hooksPath`,
-husky and paths with spaces. The installer is run end to end
-against a fake Node/npm/Wrangler, which is how its ordering (every check before
-any change, the Worker secret before its local copy) and its re-run path are
-tested without an account.
+husky and paths with spaces.
 
-Supported versions are defined once each: `MIN_PYTHON` in `install.py` (mirrored
-by `devcard/cli.py` and `requires-python` in `pyproject.toml`) and `engines.node`
-in `worker/package.json`. A test fails if CI's matrix, the README or those
-mirrors stop matching them.
+The oldest supported Python is `MIN_PYTHON` in `devcard/cli.py`. A test fails if
+`pyproject.toml`, `ruff.toml`, the README or CI's matrix disagree.
 
 ## What CI checks
 
@@ -81,7 +54,6 @@ mirrors stop matching them.
 | `CI` | `Hooks (Ubuntu, Python 3.11)`, `Hooks (Ubuntu, Python 3.14)`, `Hooks (Windows, Python 3.11)`, `Hooks (Windows, Python 3.14)` | Hook, installer and package suites across the supported matrix. |
 | `CI` | `Package (pipx)` | Installs the package, renders a card and imports the hook modules with `python -S`. |
 | `CI` | `Lint` | Ruff correctness rules and bugbear. |
-| `CI` | `Worker (Node 22)`, `Worker (Node 24)` | Locked install, typecheck, workerd tests and a dry-run bundle. |
 | `CI` | `Secrets scan` | Gitleaks over the whole history. |
 | `CI` | `Dependency review` | Rejects PR dependencies with known vulnerabilities of moderate severity or higher. |
 | `CI` | `CI passed` | Requires every CI job to succeed. Only Safety and Dependency review may skip outside pull requests. |
@@ -113,16 +85,4 @@ How the workflows are kept safe:
 
 The README hover block is refreshed by `devcard publish` on the maintainer's
 machine (opt-in `readme_hover`, at most one README commit a day; see
-[docs/hover-in-a-readme.md](hover-in-a-readme.md)). The former weekly
-`devcard-readme.yml` workflow, which regenerated the block from the legacy
-Worker, was retired once the README stopped embedding Worker images.
-
-## A trap worth knowing about
-
-`wrangler deploy --dry-run` does not catch a Worker that fails at *startup*.
-workerd validates every named export of the entrypoint module and rejects
-anything that is not a handler, so exporting a plain constant from
-`worker/src/index.ts` passes the typecheck, the test suite and `--dry-run`, and
-then fails the deployed Worker with `Incorrect type for map entry`. That is why
-shared constants live in `worker/src/variants.ts`, and why a `npm run dev` boot
-check is worth running before a release.
+[docs/hover-in-a-readme.md](hover-in-a-readme.md)).

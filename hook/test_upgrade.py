@@ -48,7 +48,7 @@ def setUpModule():
 
     with open(lib.CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump({"consent": dict.fromkeys(("languages", "activity", "totals", "repo_count"), True)}, f)
-    # A configured endpoint, as install.py leaves behind. Without one the hook
+    # A configured endpoint. Without one the hook
     # sends nothing at all, which is its own test.
     # ...and a stand-in token, so no test ever holds the developer's real one.
     for attr, value in (("WORKER_INGEST_URL", "https://card.example/ingest"), ("INGEST_TOKEN", "test-token")):

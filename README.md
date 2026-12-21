@@ -120,13 +120,12 @@ network. See [development and CI](docs/development.md) and [supply-chain
 checks](docs/privacy-and-security.md#supply-chain). The only runtime dependency
 is `tzdata` on Windows.
 
-## The legacy Worker
+## The retired Worker
 
-The Cloudflare Worker + D1 path remains for existing installations; the
-serverless card is the recommended install. The Worker needs Python 3.11+,
-Node 22+, npm, git and a Cloudflare account.
-[Its setup](docs/manual-setup.md) · [its hover trick](docs/hover-in-a-readme.md) ·
-[its retention notes](docs/retention.md) · [worker/README.md](worker/README.md)
+devcard used to run on a Cloudflare Worker. Its code, installer and setup guide
+were removed; [the last version that has them](https://github.com/augbastos/devcard/tree/beeb409ecb879ea2fb909111f9a6676ec1ed9f72/worker)
+stays in the history. To move to the current card, see
+[migrating from the Worker](docs/serverless.md#migrating-from-the-worker).
 
 ## Going deeper
 

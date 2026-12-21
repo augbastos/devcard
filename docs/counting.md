@@ -97,8 +97,7 @@ The local dashboard always reads this export; the published machine JSON
 carries it only when `card.show_agents` is on (default off), and machine merges
 then sum the agent totals and daily estimates. The same flag shows the line
 proportions and estimated active time on the card. Activity estimates use
-the configured IANA timezone or UTC when no timezone is set. The legacy
-Worker sync payload and renderer remain unchanged.
+the configured IANA timezone or UTC when no timezone is set.
 
 ## "code edits" is a claude-mode number
 
@@ -153,40 +152,20 @@ the largest any machine reports (they all read the same GitHub account), not
 the sum. Days are each machine's own local days. See
 [the serverless card](serverless.md#several-machines).
 
-## Event identity, and using two machines with the legacy Worker
+## Event identity
 
-Each event carries the local SQLite rowid that produced it, and ingest ignores a
-row it has already stored — that is what makes a retried batch after a lost
-response count once instead of twice.
+Each event carries the local SQLite rowid that produced it. A rowid alone is not
+a global identity: every install's sequence starts at 1. So each installation
+also generates a random, opaque `source_id` (16 bytes of `secrets.token_hex`,
+cached in `~/.claude/devcard/source-id`), and its file on the branch is named
+after it. It carries no hostname, username, MAC address or path, and is never
+rendered on the card. Deleting `~/.claude/devcard/events.db` is safe: a new
+database retires the old `source_id`.
 
-A rowid alone is not a global identity, though: every install's sequence starts
-at 1. So each installation also generates a random, opaque `source_id` (16 bytes
-of `secrets.token_hex`, cached in `~/.claude/devcard/source-id`), and identity is
-the pair. That means:
-
-- **two machines can share one backend** — machine B's event 1 is no longer
-  mistaken for machine A's and silently dropped (set up the second machine by
-  [copying three files](manual-setup.md#adding-a-second-machine), not by
-  re-running the installer, which rotates the token);
-- **deleting `~/.claude/devcard/events.db` is safe** — a new database retires
-  the old `source_id`, so its restarted rowids go out under a fresh namespace
-  instead of landing on keys the Worker already holds and being discarded as
-  duplicates;
-- retries stay idempotent, in `events` and in the rollups the card renders from.
-
-The `source_id` is random and carries no hostname, username, MAC address or
-path. It is never rendered on the card. Existing deployments upgrade with
-[`worker/migrations/0001_event_source_id.sql`](../worker/migrations/0001_event_source_id.sql);
-rows and hooks that predate it keep their previous behaviour under a `legacy`
-namespace, and nothing is deleted or renumbered.
-
-**The namespace belongs to the event, not to the installation.** Each local row
-records the namespace it was queued under, and a batch may mix them. That is
-what makes upgrading safe: a hook that synced an event before it had an id — and
-never got the response back — re-sends that event as `legacy`, matching the row
-already in D1, while events captured after the upgrade go out under the new id
-in the same request. Without that, upgrading would have counted the whole
-un-acknowledged backlog twice.
+A machine that still [syncs to a Worker](serverless.md#migrating-from-the-worker)
+sends each event with the namespace it was queued under, so a retried batch
+counts once, and an event queued before the machine had an id is re-sent as
+`legacy` instead of being counted twice.
 
 If an installation id cannot be created or read, the hook **sends nothing** and
 keeps the events for a later attempt, logging once locally. It deliberately does

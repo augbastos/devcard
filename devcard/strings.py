@@ -1,8 +1,8 @@
-"""Card wording per language. A port of STRINGS in worker/src/variants.ts.
+"""Card wording per language.
 
-`updatedOn` is new here and has no Worker counterpart: a published card is a
-static file, so "updated 5min ago" would be frozen into it and turn false within
-minutes. The static card states the date instead (see render.provenance).
+A published card is a static file, so "updated 5min ago" would be frozen into it
+and turn false within minutes. It uses `updatedOn` and states the date instead
+(see render.provenance).
 """
 
 STRINGS = {

@@ -29,14 +29,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
         jobs = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)',
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
-        expected = {'safety', 'secrets', 'dependencies', 'hook', 'python-lint', 'package', 'worker'}
+        expected = {'safety', 'secrets', 'dependencies', 'hook', 'python-lint', 'package'}
         self.assertEqual(set(jobs), expected | {'ci-passed'})
         needs = re.search(r'needs: \[([^\]]+)\]', jobs['ci-passed']).group(1)
         self.assertEqual(set(needs.split(', ')), expected)
         self.assertEqual(re.findall(r'^    name: (.+)$', workflow, re.M), [
             'Safety', 'Secrets scan', 'Dependency review',
             "Hooks (${{ matrix.os == 'ubuntu' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python-version }})",
-            'Lint', 'Package (pipx)', 'Worker (Node ${{ matrix.node-version }})', 'CI passed'])
+            'Lint', 'Package (pipx)', 'CI passed'])
         for job in jobs.values():
             self.assertIn('timeout-minutes:', job)
         for line in workflow.splitlines():
@@ -44,10 +44,8 @@ class WorkflowTests(unittest.TestCase):
                 self.assertRegex(line, r'uses: (actions/[\w-]+@[0-9a-f]{40} # v[\d.]+|docker://\S+@sha256:[0-9a-f]{64})$')
         self.assertIn('os: [ubuntu, windows]', jobs['hook'])
         self.assertIn('python-version: ["3.11", "3.14"]', jobs['hook'])
-        self.assertIn('node-version: ["22", "24"]', jobs['worker'])
         self.assertIn('python scripts/run_tests.py', jobs['hook'])
         self.assertIn('cache-dependency-path: .github/requirements-ci.txt', jobs['hook'])
-        self.assertIn('cache-dependency-path: worker/package-lock.json', jobs['worker'])
         self.assertIn('fetch-depth: 0', jobs['secrets'])
         self.assertIn('fail-on-severity: moderate', jobs['dependencies'])
         self.assertIn("if: github.event_name == 'pull_request'", jobs['dependencies'])
@@ -72,7 +70,7 @@ class WorkflowTests(unittest.TestCase):
         gate = textwrap.dedent(job.split('        run: |\n', 1)[1]).strip()
         # Exercise the actual workflow command in one shell, including all result pairs.
         commands = ['gate() {\n' + gate + '\n}']
-        required = ('hook', 'python-lint', 'package', 'worker', 'secrets')
+        required = ('hook', 'python-lint', 'package', 'secrets')
         for event in ('pull_request', 'push', 'schedule'):
             cases = []
             for safety, dependencies in itertools.product(('success', 'failure', 'skipped', 'cancelled'), repeat=2):

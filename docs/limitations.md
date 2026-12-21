@@ -39,21 +39,16 @@ to-do list.
   would take a GitHub API call per pin at every publish.
 - **Publishing force-pushes `devcard-data`**, so a ruleset that forbids
   force-pushes on that branch makes it fail.
-- **Raw events are never deleted.** Deliberate, and measured — see
-  [event retention](retention.md).
+- **Raw events are never deleted.** Deliberate: the card's lifetime totals are
+  computed from them. Delete `~/.claude/devcard/events.db` to drop a machine's
+  history.
 - **The repo count includes private repositories if you opt in**
   (`devcard privacy --grant repo_count_private`), while the card's `N repos →`
   link goes to your public profile, so a visitor then sees a shorter list than
   the number — see [privacy and security](privacy-and-security.md).
-- **Legacy Worker: one card per Worker.** A deployment renders a single GitHub username;
-  `?user=` only confirms it. devcard is deliberately not a multi-tenant service.
-- **Legacy Worker: the last edits reach it up to about half a minute late** in
-  `claude` mode. The syncer is throttled to one run per 20 seconds and makes a
-  final pass when that window closes; a machine that sleeps or shuts down inside
-  the window sends those events on its next sync instead.
 - **Links inside the card don't click** when embedded via `<img>` — a browser
   limitation of anything loaded that way. Wrapping the image in a link makes
   the whole card clickable, if that is enough.
-- **Legacy Worker: the hoverable bar's proportions are as fresh as the last weekly refresh.**
-  The pixels are live; the widths and tooltip text live in your README — see
+- **The hoverable bar's proportions are refreshed at most once a day.** The
+  images follow each publish; the widths and tooltip text live in your README — see
   [hover in a README](hover-in-a-readme.md).
