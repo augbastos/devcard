@@ -267,5 +267,5 @@ jobs:
         run: |
           jq -e --arg event "$EVENT_NAME" '
             to_entries | all(.value.result == "success" or
-              (.key == "safety" and .value.result == "skipped" and $event == "push"))
+              (.key == "safety" and .value.result == "skipped" and $event != "pull_request"))
           ' <<< "$NEEDS_JSON"
