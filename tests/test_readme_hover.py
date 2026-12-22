@@ -267,6 +267,22 @@ class HoverPublishTest(TempDirTest):
             default.assert_not_called()
             self.assertNotIn("lang/", git(self.remote, "ls-tree", "-r", "--name-only", publish.BRANCH))
 
+    def test_hover_or_languages_turned_off_during_a_publish_leaves_the_readme_alone(self):
+        before = self.seed_default(self.marked())
+        original = publish._Repo.default_head
+        cfg = cfg_for(self.remote, readme_hover=True)
+        for name, change in (("a", {"readme_hover": False}), ("b", {"consent": {"totals": True}})):
+            def turned_off(repo, change=change):
+                config.save({**cfg, **change})
+                return original(repo)
+
+            with self.subTest(change=change), Home(self.tmp, name) as home, \
+                    mock.patch.object(publish._Repo, "default_head", turned_off):
+                home.add_events([edit(NOW - 60)])
+                config.save(cfg)
+                self.assertEqual(run(cfg, force=True), "published")
+                self.assertEqual(self.head(), before)
+
     def test_missing_default_branch_or_readme_is_safe(self):
         for seeded in (False, True):
             with self.subTest(seeded=seeded), Home(self.tmp, "a"), mock.patch.object(publish.lib, "log_error"):

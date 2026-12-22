@@ -36,6 +36,7 @@ REF = f"refs/heads/{BRANCH}"
 TRACKING_REF = f"refs/remotes/origin/{BRANCH}"
 MIN_INTERVAL = 15 * 60
 LOCK_STALE_SECONDS = 600
+LOCK_WAIT_SECONDS = 60  # what a forced publish or an unpublish waits for the one running
 PUSH_ATTEMPTS = 3
 AVATAR_TTL = 86400
 AVATAR_FAILURE_TTL = 3600
@@ -301,17 +302,31 @@ def _write_json(path, value):
 class _Lock:
     """One publish at a time per machine; the hooks can fire several at once."""
 
-    def __init__(self, path):
+    def __init__(self, path, wait=0):
         self.path = path
+        self.wait = wait
         self.held = False
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        deadline = time.monotonic() + self.wait
+        while True:
+            try:
+                taken = self._take()
+            except PermissionError:  # Windows, while the holder's file is being deleted
+                if time.monotonic() >= deadline:
+                    raise
+                taken = False
+            if taken or time.monotonic() >= deadline:
+                return self
+            time.sleep(0.2)
+
+    def _take(self):
         for _ in range(2):
             try:
                 os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
                 self.held = True
-                return self
+                break
             except FileExistsError:
                 try:
                     if time.time() - os.stat(self.path).st_mtime > LOCK_STALE_SECONDS:
@@ -320,7 +335,7 @@ class _Lock:
                 except OSError:
                     continue
                 break
-        return self
+        return self.held
 
     def __exit__(self, *exc):
         if self.held:
@@ -497,6 +512,8 @@ def _refresh_readme(repo, cfg, aggregates, now, state, target):
         return
     ref, head = default
     commit = repo.readme_commit(head, updated.encode("utf-8"), now)
+    if not readme.enabled(_within_saved_consent(cfg)):
+        return  # turned off while this ran; a README commit stays in the history for good
     ok, _detail = repo.push_readme(commit, ref)
     if not ok:
         _readme_failure(state, target, now, "default branch rejected the update (protected?)",
@@ -508,10 +525,21 @@ def _refresh_readme(repo, cfg, aggregates, now, state, target):
     _write_json(config.state_path(), state)
 
 
+def _within_saved_consent(cfg):
+    """`cfg` cut down to what the saved settings for the same destination allow now."""
+    saved = config.load()
+    if not saved or saved.get("repo") != cfg["repo"] or config.remote_url(saved) != config.remote_url(cfg):
+        return cfg
+    current = config.consents(saved)
+    return {**cfg, "consent": {key: value and current[key] for key, value in config.consents(cfg).items()},
+            "readme_hover": cfg.get("readme_hover") is True and saved.get("readme_hover") is True}
+
+
 def publish(cfg, now=None, force=False, repo_count_fn=None, avatar_fn=None):
     """Publish this machine's numbers and the merged card. Returns a short status.
 
-    "skipped" — published less than 15 minutes ago (use force to override);
+    "skipped" — published less than 15 minutes ago, or another publish is running
+    (force overrides the first and waits for the second);
     "unchanged" — the branch already holds exactly this; "published" — pushed.
     Raises PublishError when it cannot complete.
     """
@@ -525,16 +553,14 @@ def publish(cfg, now=None, force=False, repo_count_fn=None, avatar_fn=None):
     if not force and 0 <= now - state.get("last_check", 0) < MIN_INTERVAL:
         return "skipped"
 
-    with _Lock(config.lock_path()) as lock:
+    with _Lock(config.lock_path(), LOCK_WAIT_SECONDS if force else 0) as lock:
         if not lock.held:
+            if force:
+                raise PublishError("another publish is still running")
             return "skipped"
-        saved = config.load()
-        if saved and saved.get("repo") == cfg["repo"] and config.remote_url(saved) == config.remote_url(cfg):
-            current = config.consents(saved)
-            cfg = {**cfg, "consent": {key: value and current[key] for key, value in config.consents(cfg).items()},
-                   "readme_hover": cfg.get("readme_hover") is True and saved.get("readme_hover") is True}
-            if not config.has_consent(cfg):
-                raise PublishError("publication consent was revoked; run `devcard privacy` to review")
+        cfg = _within_saved_consent(cfg)
+        if not config.has_consent(cfg):
+            raise PublishError("publication consent was revoked; run `devcard privacy` to review")
         state = _read_json(config.state_path())
         if not force and 0 <= now - state.get("last_check", 0) < MIN_INTERVAL:
             return "skipped"
@@ -563,7 +589,9 @@ def publish(cfg, now=None, force=False, repo_count_fn=None, avatar_fn=None):
             for name, body in list(files.items()):
                 try:
                     previous_agg = json.loads(body)
-                    data._validate_aggregate(previous_agg, now)
+                    # Not this machine's clock: a slow one would delete every other
+                    # machine's history. merge() still leaves such a file off the card.
+                    data._validate_aggregate(previous_agg, data.MAX_TIMESTAMP)
                     filtered = data.consented(previous_agg, config.consents(cfg))
                     if filtered != previous_agg:
                         files[name] = encode_aggregate(filtered)
@@ -592,6 +620,12 @@ def publish(cfg, now=None, force=False, repo_count_fn=None, avatar_fn=None):
             files[".devcard"] = BRANCH_MARKER
 
             tree = repo.write_tree(files)
+            # A suspended laptop can outlive its lock, and a revoke finish meanwhile. One that
+            # lands after this check moves the branch, so the push is rejected and this runs again.
+            # shortcut: a revoke of data that was never on the branch does not move it; check again
+            # after the push if a stall of 10 minutes exactly here ever shows up.
+            if config.consents(_within_saved_consent(cfg)) != config.consents(cfg):
+                raise PublishError("publication consent was reduced while publishing; nothing was pushed")
             if tree == repo.tree_of(head):
                 state["published_consent"] = config.consents(cfg)
                 _write_json(config.state_path(), state)
@@ -638,7 +672,7 @@ def unpublish(cfg):
         raise PublishError("not configured — run `devcard init` first")
     cfg = {**cfg, "consent": dict(config.NO_CONSENT)}
     config.save(cfg)
-    with _Lock(config.lock_path()) as lock:
+    with _Lock(config.lock_path(), LOCK_WAIT_SECONDS) as lock:
         if not lock.held:
             raise PublishError("publication is busy; retry `devcard unpublish`")
         repo = _Repo(os.path.join(config.publish_dir(), cfg["repo"].replace("/", "__")), config.remote_url(cfg))

@@ -11,8 +11,9 @@ devcard render --out preview
 
 `devcard badges` shows the saved switches. `--no-stats` and `--no-milestones`
 disable them independently. `devcard init` asks about each after the README
-hover question; `init --yes` keeps both off. A switch never grants consent.
-Grant only the categories you want to publish through `devcard privacy`.
+hover question; `init --yes` leaves both as they are for the same repository and
+remote, and off otherwise. A switch never grants consent. Grant only the
+categories you want to publish through `devcard privacy`.
 
 Each eligible badge has `badges/<name>.svg` and `badges/<name>-dark.svg` on the
 `devcard-data` branch after the next publish. The local render command writes

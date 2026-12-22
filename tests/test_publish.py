@@ -6,6 +6,7 @@ import io
 import json
 import os
 import socket
+import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
@@ -390,6 +391,24 @@ class PublishTest(TempDirTest):
         self.assertIn(">160<", self.show("card.svg"))
         self.assertEqual(json.loads(self.show(f"machines/{desktop_id}.json"))["languages"],
                          {"Python": 1, "Rust": 50})
+
+    def test_a_slow_clock_keeps_and_still_filters_the_other_machines_file(self):
+        slow = NOW - 3 * 86400
+        with Home(self.tmp, "laptop") as laptop:
+            laptop.add_events([edit(NOW - 60, "Python", 100)])
+            run(cfg_for(self.remote), force=True)
+            name = f"machines/{lib.read_source_id()}.json"
+        before = self.show(name)
+        with Home(self.tmp, "desktop") as desktop:
+            desktop.add_events([edit(slow - 60, "Rust", 50)])
+            with self.assertWarnsRegex(RuntimeWarning, "invalid (first_ts|updated_at)"):
+                run(cfg_for(self.remote), now=slow, force=True)
+            self.assertEqual(self.show(name), before)
+            run(cfg_for(self.remote), now=NOW + 60, force=True)  # the clock is right again
+            self.assertIn(">150<", self.show("card.svg"))
+            with self.assertWarnsRegex(RuntimeWarning, "invalid (first_ts|updated_at)"):
+                run(cfg_for(self.remote, consent={**data.CORE_CATEGORIES, "languages": False}), now=slow, force=True)
+        self.assertNotIn("languages", json.loads(self.show(name)))
 
     def test_a_rejected_lease_is_retried_on_top_of_the_new_head(self):
         with Home(self.tmp, "a") as home:
@@ -824,6 +843,25 @@ class ConsentTest(TempDirTest):
             self.assertEqual(config.consents(config.load()), config.NO_CONSENT)
             send.assert_not_called()
 
+    def test_init_yes_again_keeps_earlier_answers_only_for_the_same_repository(self):
+        chosen = {**allow("languages", "usage")}
+        saved = {**settings(self.bare_remote(), chosen), "readme_hover": True, "stat_badges": True, "milestone_badges": True}
+        switches = ("readme_hover", "stat_badges", "milestone_badges")
+        for args, consent, kept in (
+            ([], chosen, True),
+            (["--consent", "totals"], allow("totals"), True),
+            (["--remote", saved["remote"]], chosen, True),
+            (["--remote", "https://example.test/mirror.git"], config.NO_CONSENT, False),
+            (["--repo", "octo-cat/other"], config.NO_CONSENT, False),
+        ):
+            with self.subTest(args=args), Home(self.tmp, "a"), \
+                    mock.patch.object(cli, "publish", return_value="published"):
+                config.save(saved)
+                self.assertEqual(init(["--yes", "--mode", "claude", *args])[0], 0)
+                now = config.load()
+                self.assertEqual(config.consents(now), consent)
+                self.assertEqual([now[key] for key in switches], [kept] * 3)
+
     def test_legacy_wire_is_blocked_without_required_consents(self):
         with Home(self.tmp, "a") as home:
             self.seed(home)
@@ -877,6 +915,57 @@ class PrivacyCommandsTest(TempDirTest):
             self.assertEqual(self.command("privacy", "--revoke", "languages")[0], 0)
             self.assertEqual(git(remote, "for-each-ref", publish.REF), "")
             self.assertFalse(config.has_consent(config.load()))
+
+    def test_revoke_waits_for_a_running_publish_and_fails_loudly_when_it_does_not_end(self):
+        remote = self.bare_remote()
+        with Home(self.tmp, "a") as home:
+            home.add_events([edit(int(time.time()) - 60, "Python", 23456)])
+            config.save(settings(remote, allow("languages", "totals")))
+            self.assertEqual(self.command("publish", "--force")[0], 0)
+            name = f"{publish.BRANCH}:machines/{lib.source_id()}.json"
+            running = publish._Lock(config.lock_path())
+            with running, mock.patch.object(publish, "LOCK_WAIT_SECONDS", 0):
+                code, out = self.command("privacy", "--revoke", "totals")
+            self.assertEqual(code, 1)
+            self.assertIn("another publish is still running", out)
+            self.assertIn("lines", json.loads(git(remote, "show", name)))
+
+            running.__enter__()
+            timer = threading.Timer(0.5, running.__exit__)
+            timer.start()
+            code, out = self.command("privacy", "--revoke", "totals")
+            timer.join()
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("lines", json.loads(git(remote, "show", name)))
+
+    def test_a_publish_that_outlived_its_lock_does_not_bring_revoked_data_back(self):
+        remote = self.bare_remote()
+        commit, pending = publish._Repo.commit, []
+
+        def stalled(repo, *args):
+            if pending:
+                # A laptop suspended here: the lock goes stale and the revoke takes it over.
+                os.utime(config.lock_path(), (0, 0))
+                argv, pending[:] = list(pending), []
+                code, out = self.command("privacy", *argv)
+                self.assertEqual(code, 0, out)
+            return commit(repo, *args)
+
+        for revoked in (["totals"], ["languages", "totals"]):
+            with self.subTest(revoked=revoked), Home(self.tmp, "-".join(revoked)) as home:
+                home.add_events([edit(int(time.time()) - 60, "Python", 23456)])
+                config.save(settings(remote, allow("languages", "totals")))
+                self.assertEqual(self.command("publish", "--force")[0], 0)
+                name = f"{publish.BRANCH}:machines/{lib.source_id()}.json"
+                home.add_events([edit(int(time.time()) - 50, "Rust", 777)])
+                pending += [part for key in revoked for part in ("--revoke", key)]
+                with mock.patch.object(publish._Repo, "commit", stalled), \
+                        self.assertRaisesRegex(publish.PublishError, "consent was reduced"):
+                    publish.publish(config.load(), force=True)
+                if len(revoked) == 1:
+                    self.assertNotIn("lines", json.loads(git(remote, "show", name)))
+                else:
+                    self.assertEqual(git(remote, "branch", "--list", publish.BRANCH), "")
 
     def test_revoking_back_to_an_earlier_state_in_the_same_second_still_publishes(self):
         # Same tree + same second = the same parentless commit as an earlier push.

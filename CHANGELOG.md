@@ -12,6 +12,29 @@ What "public API" means for devcard, since it is not a library:
 
 ## [Unreleased]
 
+### Fixed
+
+- `devcard privacy --revoke` (and `publish --force`, `unpublish`) waits up to a
+  minute for a publish already running, then fails with a message and exit code
+  1. It used to print "skipped" and exit 0 with the revoked data still public.
+- A publish that stalled past its 10-minute lock, for example on a suspended
+  laptop, no longer puts back data that was revoked meanwhile. The README
+  hover is not written either once it, or `languages`, has been turned off.
+- A machine whose clock is behind no longer deletes the other machines' files
+  from `devcard-data`. They are kept, with revoked categories removed, and left
+  off the card that machine draws until its clock is right.
+- `devcard init --yes` on a configured machine keeps the consent, hover and badge
+  choices already made for the same repository and remote. `--consent` replaces
+  the consent only.
+- The git hook line goes right below the shebang, so an `exit` or `exec` in an
+  existing `post-commit` no longer skips it. A line that an earlier version put
+  at the end stays there: to move it, run `install_git_hook.py --uninstall` on
+  the repository and install again.
+- Claude mode no longer counts an extra line for text that ends in a newline.
+  Lines already recorded are not recounted.
+- The customization guide no longer mentions an `--all-langs` option that the
+  command line never had.
+
 ### Changed
 
 - Compact Python `full` cards to a 712×280px base while retaining the 712px

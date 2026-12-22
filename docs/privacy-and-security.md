@@ -25,10 +25,13 @@ random machine file name are publication metadata. Your chosen GitHub identity,
 avatar, manually configured badges and pins remain card configuration.
 
 `devcard init` describes each category and asks yes/no, default No. `--yes`
-never grants consent; use `--consent languages,activity` to explicitly authorize
+never grants consent, and running it again for the same repository and remote
+keeps the earlier choices; use `--consent languages,activity` to explicitly authorize
 categories without prompts. `devcard privacy` displays the current allowlist
 and locally recorded publication status. `privacy --grant <category>` and
-`privacy --revoke <category>` save the choice and force a remote update. Denied
+`privacy --revoke <category>` save the choice and force a remote update. If
+another publish is running they wait for it, and fail with a message when it does
+not finish within a minute. Denied
 fields are omitted from JSON, and missing sections are omitted from the card.
 `card.show_agents`, `card.show_usage` and `card.show_models` are display toggles:
 even when false, authorized agent/usage data is readable in machine JSON.
@@ -51,7 +54,8 @@ does not automatically remove files that were already published.
 
 A revoke applies the same allowlist to every machine file carried into the
 new branch commit. Unknown/invalid machine files are removed rather than
-republished. Revoking the last category uses `unpublish`: it disables this
+republished. A file dated ahead of this machine's clock is filtered and kept,
+but left off the card this machine draws. Revoking the last category uses `unpublish`: it disables this
 machine's publication and deletes the whole `devcard-data` branch only after
 the existing ownership marker, layout, root history and default-branch checks
 pass. Foreign or default branches are refused. Failed remote cleanup leaves

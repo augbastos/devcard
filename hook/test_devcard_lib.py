@@ -84,6 +84,9 @@ class TestCountLines(unittest.TestCase):
     def test_multi_line(self):
         self.assertEqual(lib.count_lines("a\nb\nc"), 3)
 
+    def test_a_final_newline_does_not_start_another_line(self):
+        self.assertEqual([lib.count_lines(text) for text in ("a\n", "a\nb\n", "\n", "a\n\n")], [1, 2, 1, 2])
+
 
 class TestParseEvent(unittest.TestCase):
     def test_write_known_language(self):
@@ -94,7 +97,7 @@ class TestParseEvent(unittest.TestCase):
         }
         event = lib.parse_event(payload)
         self.assertEqual(event["language"], "Python")
-        self.assertEqual(event["lines_added"], 3)
+        self.assertEqual(event["lines_added"], 2)
         self.assertEqual(event["lines_removed"], 0)
         self.assertEqual(event["event_type"], "write")
         self.assertEqual(event["project_key"], "/repo")
