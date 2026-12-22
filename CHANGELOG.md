@@ -36,6 +36,8 @@ What "public API" means for devcard, since it is not a library:
 
 ### Fixed
 
+- The README hover bar no longer breaks into steps when the README's widths are
+  older than the published images. The strip keeps one height at any width.
 - `devcard init` recognizes a Claude Code hook entry that uses separate `args`.
   It used to add a second entry, which counted every edit twice, and switching
   to `git` mode left that entry in place.
