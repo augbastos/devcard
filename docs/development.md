@@ -83,6 +83,6 @@ How the workflows are kept safe:
 
 ## The README card block
 
-The README hover block is refreshed by `devcard publish` on the maintainer's
-machine (opt-in `readme_hover`, at most one README commit a day; see
-[docs/hover-in-a-readme.md](hover-in-a-readme.md)).
+The README embeds the maintainer's card as a single image. `devcard publish`
+refreshes that image on the maintainer's machine, so the README itself does not
+change. For per-language tooltips, see [docs/hover-in-a-readme.md](hover-in-a-readme.md).
