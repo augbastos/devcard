@@ -144,11 +144,9 @@ class BlockTest(unittest.TestCase):
         c = card({f"Lang{i}": i + 1 for i in range(10)})
         files = readme.slice_files(c, *theme_pair("default"))
         _, slots, _ = readme.strip_layout(c)
-        for i, (_s, units, _share) in enumerate(slots):
+        for i in range(len(slots)):
             for suffix, bg in (("", "#ffffff"), ("-dark", "#0f1117")):
                 raw = files[f"lang/{i}{suffix}.svg"]
-                svg = ET.fromstring(raw)
-                self.assertAlmostEqual(float(svg.get("width")), 712 * units / 1_000_000, places=6)
                 self.assertIn(bg.encode(), raw)
                 self.assertNotIn(b"prefers-color-scheme", raw)
                 for private in (b"project", b"email", b"source_id"):
@@ -156,6 +154,17 @@ class BlockTest(unittest.TestCase):
         self.assertIn(NEUTRAL_LANGUAGE_COLOR.encode(), files["lang/6.svg"])
         for raw in files.values():
             ET.fromstring(raw)
+
+    def test_a_readme_with_older_widths_still_lines_up(self):
+        # The README's widths can be a day old, or frozen by branch protection. An
+        # aspect ratio would give every image of the strip a different height.
+        for languages in ({"Python": 80, "Rust": 20}, {"Python": 100}):
+            files = readme.slice_files(card(languages), *theme_pair("default"))
+            for name, raw in files.items():
+                with self.subTest(languages=languages, name=name):
+                    svg = ET.fromstring(raw)
+                    self.assertIsNone(svg.get("viewBox"))
+                    self.assertEqual((svg.get("width"), svg.get("height")), ("100%", "34"))
 
     def test_replace_block_preserves_every_newline_and_surrounding_bytes(self):
         for nl in ("\n", "\r\n"):

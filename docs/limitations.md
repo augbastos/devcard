@@ -50,5 +50,6 @@ to-do list.
   limitation of anything loaded that way. Wrapping the image in a link makes
   the whole card clickable, if that is enough.
 - **The hoverable bar's proportions are refreshed at most once a day.** The
-  images follow each publish; the widths and tooltip text live in your README — see
+  images follow each publish; the widths and tooltip text live in your README, so
+  they stay old while branch protection rejects the update — see
   [hover in a README](hover-in-a-readme.md).

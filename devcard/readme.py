@@ -48,39 +48,39 @@ def strip_layout(card):
     return left, slots, max(0, PERCENT_UNITS - left - sum(units for _, units, _ in slots))
 
 
-def _piece(theme, units, s=None, end=None, side=None):
-    width = max(0.01, WIDTH * units / PERCENT_UNITS)
-    w = num(round(width, 6))
+def _piece(theme, s=None, end=None, side=None):
+    """One image of the strip: fixed height, whatever width the README gives it.
+
+    No viewBox on purpose. The README's percentages can be older than this file,
+    and an aspect ratio would turn that difference into a different height.
+    """
     palette = theme["base"]
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{STRIP_HEIGHT}" '
-             f'viewBox="0 0 {w} {STRIP_HEIGHT}">']
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="{STRIP_HEIGHT}">']
     if side:
-        x = 0.5 if side == "left" else -CORNER
-        parts.append(f'<rect x="{x}" y="{-CORNER}" width="{num(round(width + CORNER - 0.5, 6))}" '
-                     f'height="{STRIP_HEIGHT - 0.5 + CORNER}" rx="{CORNER}" '
+        x, shift = ("0", 0.5) if side == "left" else ("-100%", -0.5)
+        parts.append(f'<rect x="{x}" y="{-CORNER}" width="200%" height="{STRIP_HEIGHT - 0.5 + CORNER}" '
+                     f'rx="{CORNER}" transform="translate({shift})" '
                      f'fill="{palette["bg"]}" stroke="{palette["brd"]}"/>')
     else:
-        parts.extend([f'<rect width="{w}" height="{STRIP_HEIGHT}" fill="{palette["bg"]}"/>',
-                      f'<rect y="{STRIP_HEIGHT - 1}" width="{w}" height="1" fill="{palette["brd"]}"/>'])
+        parts.extend([f'<rect width="100%" height="{STRIP_HEIGHT}" fill="{palette["bg"]}"/>',
+                      f'<rect y="{STRIP_HEIGHT - 1}" width="100%" height="1" fill="{palette["brd"]}"/>'])
         if s:
-            radius = min(BAR_HEIGHT / 2, width / 2) if end else 0
-            x = -BAR_HEIGHT if end == "right" else 0
-            bar_width = width if end == "both" else width + BAR_HEIGHT
-            parts.append(f'<rect x="{x}" y="6" width="{num(round(bar_width, 6))}" height="{BAR_HEIGHT}" '
-                         f'rx="{num(round(radius, 6))}" fill="{slice_color(s)}"/>')
+            x = "-100%" if end == "right" else "0"
+            parts.append(f'<rect x="{x}" y="6" width="{"100%" if end == "both" else "200%"}" height="{BAR_HEIGHT}" '
+                         f'rx="{num(BAR_HEIGHT / 2) if end else 0}" fill="{slice_color(s)}"/>')
     return "".join(parts) + "</svg>"
 
 
 def slice_files(card, light, dark):
     """All hover SVGs for a fresh data-branch tree; no stale slices carried over."""
-    left, slots, right = strip_layout(card)
+    _left, slots, _right = strip_layout(card)
     files = {}
     for suffix, theme in (("", light), ("-dark", dark)):
-        for side, units in (("left", left), ("right", right)):
-            files[f"lang/cap-{side}{suffix}.svg"] = _piece(theme, units, side=side).encode("utf-8")
-        for i, (s, units, _share) in enumerate(slots):
+        for side in ("left", "right"):
+            files[f"lang/cap-{side}{suffix}.svg"] = _piece(theme, side=side).encode("utf-8")
+        for i, (s, _units, _share) in enumerate(slots):
             end = "both" if len(slots) == 1 else "left" if i == 0 else "right" if i == len(slots) - 1 else None
-            files[f"lang/{i}{suffix}.svg"] = _piece(theme, units, s, end).encode("utf-8")
+            files[f"lang/{i}{suffix}.svg"] = _piece(theme, s, end).encode("utf-8")
     return files
 
 

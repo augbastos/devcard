@@ -64,9 +64,16 @@ Both rows share the 712px canvas, 28px padding, background, border and 14px
 corner radius, so together they form one card.
 
 The body fills the column and the strip's percentages sum to 100%. At an 830px
-display width, both rows scale by 830/712 ≈ 1.166×, matching the former 480px
-card at 560px. They scale together on narrower screens; no fixed pixel display
-width is needed in the README.
+display width the body scales by 830/712 ≈ 1.166×, matching the former 480px
+card at 560px. The strip only stretches sideways: it stays 34px high at every
+width, so on a narrow screen its bar looks a little thicker next to the body.
+
+That is deliberate. The images change with every publish, the README's
+percentages at most once a day, and not at all while branch protection rejects
+the update. With an aspect ratio, each image met a width that was no longer its
+own and came out at its own height, breaking the bar and the bottom border into
+steps. The strip images therefore have no `viewBox`: old widths only make the
+segments' proportions old.
 
 `full` and `wide` support this split, including partial-consent cards with a
 language section. Other layouts and cards without languages fall back to the
