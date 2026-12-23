@@ -150,7 +150,7 @@ class LocalDatabaseCase(unittest.TestCase):
         self.base = tmp.name
         for attr, name in (("DB_PATH", "events.db"), ("SOURCE_ID_PATH", "source-id"),
                            ("ERROR_LOG_PATH", "errors.log"), ("GITHUB_CACHE_PATH", "repos.json"),
-                           ("MODE_PATH", "mode")):
+                           ("MODE_PATH", "mode"), ("CONFIG_PATH", "config.json")):
             patcher = mock.patch.object(lib, attr, os.path.join(self.base, name))
             patcher.start()
             self.addCleanup(patcher.stop)
