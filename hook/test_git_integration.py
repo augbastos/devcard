@@ -450,21 +450,62 @@ class TestHookInstallation(GitRepoCase):
         self.assertEqual(installer.install_into(hook), "updated")
         with open(hook, "rb") as f:
             lines = f.read().split(b"\n")
-        self.assertEqual(lines, [b"#!/bin/sh", b"echo caf\xe9", installer.hook_line().strip().encode(), b"echo after", b""])
+        ours = f"{installer._command()}  {installer.MARKER}".encode()
+        self.assertEqual(lines, [b"#!/bin/sh", b"echo caf\xe9", ours, b"echo after", b""])
         self.assertEqual(installer.install_into(hook), "already installed")
         self.assertEqual(installer.uninstall_from(hook), "line removed")
         with open(hook, "rb") as f:
             self.assertEqual(f.read(), b"#!/bin/sh\necho caf\xe9\necho after\n")
 
+    def test_the_line_runs_before_an_exit_or_exec_in_the_users_hook(self):
+        repo = self.make_repo()
+        hook = self.hook_path(repo)
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        line = installer.hook_line()
+        for user in ("#!/bin/sh\necho hi\nexit 0\n", "#!/bin/sh\nexec true", "echo hi\nexit 0\n",
+                     "#!/bin/sh\nif true; then\n    exec true\nelse\n    exit 1\nfi\n"):
+            top, rest = ("#!/bin/sh\n", user[10:]) if user.startswith("#!") else ("", user)
+            with self.subTest(user=user):
+                with open(hook, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(user)
+                self.assertEqual(installer.install_into(hook), "installed")
+                self.assertEqual(self.read(hook), top + line + rest)
+                self.assertEqual(installer.install_into(hook), "already installed")
+                self.assertEqual(installer.uninstall_from(hook), "line removed")
+                self.assertEqual(self.read(hook), user)
+
+    def test_husky_that_reruns_the_hook_runs_the_line_once(self):
+        # husky 5 to 8: husky.sh runs the hook again, then leaves with its exit code.
+        os.makedirs(os.path.join(self.base, "_"))
+        with open(os.path.join(self.base, "_", "husky.sh"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('if [ -z "$again" ]; then\n  export again=1\n  sh -e "$0" "$@"\n  exit $?\nfi\n')
+        hook = os.path.join(self.base, "post-commit")
+        for guard in ("", '[ -z "$NEVER_SET" ] && '):
+            with self.subTest(guard=guard):
+                with open(hook, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(f'#!/usr/bin/env sh\n{guard}. "$(dirname -- "$0")/_/husky.sh"\n\necho user\nexit 0\n')
+                installer.install_into(hook)
+                content = self.read(hook)
+                self.assertEqual(content.count(installer.hook_line()), 1)
+                with open(hook, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(content.replace(installer.hook_line(), "echo devcard\n"))
+                # Through git, which finds the same sh that runs the real hook.
+                ran = subprocess.run(["git", "-c", "alias.run-hook=!sh ./post-commit", "run-hook"], cwd=self.base,
+                                     capture_output=True, text=True)
+                self.assertEqual(ran.stdout.split(), ["devcard", "user"], ran.stderr)
+
     def test_a_line_the_user_wrapped_is_not_broken(self):
         # The installer asks for the line to be added by hand to a hook that is
         # not a shell script, so there it lives inside other code.
         old = '"/old/python" -S "/old/devcard_git_hook.py" >/dev/null 2>&1 &  # devcard-hook'
+        new = f"{installer._command()}  {installer.MARKER}"
         hook = os.path.join(self.base, "post-commit")
         for before, status, after in (
             (f"#!/usr/bin/env python3\nos.system('{old}')\n", "already installed", None),
-            (f'#!/bin/sh\n[ -z "$CI" ] && {old}\n', "updated",
-             f'#!/bin/sh\n[ -z "$CI" ] && {installer.hook_line()}'),
+            # Only the command changes: a subshell would be a syntax error after `nohup` or `NAME=value`.
+            (f'#!/bin/sh\n[ -z "$CI" ] && {old}\n', "updated", f'#!/bin/sh\n[ -z "$CI" ] && {new}\n'),
+            (f"#!/bin/sh\nexit 0\nNAME=value nohup {old}\n", "updated", f"#!/bin/sh\nexit 0\nNAME=value nohup {new}\n"),
+            (f"#!/bin/sh\n({old[:-16]})  # devcard-hook\n", "updated", f"#!/bin/sh\n{installer.hook_line()}"),
         ):
             with self.subTest(before=before):
                 with open(hook, "w", encoding="utf-8", newline="\n") as f:
@@ -525,7 +566,7 @@ class TestHookInstallation(GitRepoCase):
         self.assertIn("echo existing-hook", content)
         self.assertIn(installer.MARKER, content)
 
-    def test_appends_when_the_existing_hook_has_no_trailing_newline(self):
+    def test_installs_when_the_existing_hook_has_no_trailing_newline(self):
         repo = self.make_repo()
         path = self.hook_path(repo)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -533,8 +574,8 @@ class TestHookInstallation(GitRepoCase):
             f.write("#!/bin/sh\necho existing")
         installer.install_into(path)
         lines = self.read(path).splitlines()
-        self.assertEqual(lines[1], "echo existing")
-        self.assertIn(installer.MARKER, lines[2])
+        self.assertIn(installer.MARKER, lines[1])
+        self.assertEqual(lines[2:], ["echo existing"])
 
     def test_refuses_to_append_shell_to_a_python_hook(self):
         repo = self.make_repo()

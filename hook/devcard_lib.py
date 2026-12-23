@@ -260,10 +260,10 @@ def git_root(path):
 
 
 def count_lines(text):
-    """Count lines in a text blob. Empty string counts as 0 lines."""
+    """Count lines in a text blob, as git does: a final newline ends the last line."""
     if not text:
         return 0
-    return text.count("\n") + 1
+    return text.count("\n") + (not text.endswith("\n"))
 
 
 # Shell separators that start a fresh command within one shell invocation.

@@ -24,7 +24,8 @@ card and pushes one commit — or nothing, when nothing changed. See
 ## When it publishes
 
 Publication first requires explicit category grants in `consent` (all default
-No). `init --yes` does not grant them. Use `devcard privacy` to review and
+No). `init --yes` does not grant them, and keeps the ones already granted for the
+same repository and remote. Use `devcard privacy` to review and
 `privacy --grant <category>` / `--revoke <category>` to update them. With no
 grants, hooks keep capture local and `publish` refuses. Missing sections are
 absent from the card, and only authorized fields enter machine JSON. Agent and
@@ -188,10 +189,10 @@ Where the hook goes is asked of git
   gitignores, so the line goes to `.husky/post-commit` where it survives the
   next `npm install`.
 
-An existing hook is appended to, never overwritten, and installing twice is a
-no-op. If the existing `post-commit` is **not** a shell script (a Python or Ruby
+An existing hook is added to, never overwritten: the line goes right below the
+shebang, so an `exit 0` further down cannot skip it. Installing twice is a no-op. If the existing `post-commit` is **not** a shell script (a Python or Ruby
 hook, say), the installer refuses to touch it and prints the line to add by hand
-— appending `sh` to a Python file would have broken the hook that was already
+— adding `sh` to a Python file would have broken the hook that was already
 there. `--uninstall` removes only devcard's line, and deletes the file only if
 devcard was all it contained.
 

@@ -59,7 +59,7 @@ columns beside the heatmap and combine edits, commits and provenance in one
 footer line. Long provenance moves to a second short line. Without decorations
 or opt-in rows, `full` is 280px tall (about 326px at 830px wide); `wide` is 322px
 tall (about 375px displayed) to retain its larger heatmap. Pins and badge pills
-add rows below the main band; `--all-langs` can also extend the legend and height.
+add rows below the main band.
 These base heights describe cards with all main sections. Partial-consent cards
 keep their section-driven layout, which omits unshared categories without gaps.
 

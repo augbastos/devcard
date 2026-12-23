@@ -176,8 +176,11 @@ class Init:
         mode = self.capture()
 
         self.out("\nPublication consent (each category defaults to No)")
-        consent = dict(config.NO_CONSENT)
         requested = self.args.consent or []
+        # `--yes` answers no question, so for the same destination it keeps the earlier answers.
+        same = cfg.get("repo") == repo and self.args.remote in (None, config.remote_url(cfg))
+        kept = cfg if self.args.yes and same else {}
+        consent = config.consents({} if requested else kept)
         for key, description in config.CONSENT_CATEGORIES.items():
             self.out(f"  {key}: {description}")
             if key in requested:
@@ -185,12 +188,12 @@ class Init:
             elif not self.args.yes:
                 consent[key] = self.ask(f"  Publish {key}? [y/N]: ").lower() in ("y", "yes")
         cfg["consent"] = consent
-        cfg["readme_hover"] = self.args.readme_hover
+        cfg["readme_hover"] = self.args.readme_hover or kept.get("readme_hover") is True
         if not self.args.readme_hover and not self.args.yes:
             cfg["readme_hover"] = self.ask("  Enable language hover in your README (daily commit)? [y/N]: ").lower() in ("y", "yes")
         for key, question in (("stat_badges", "Enable stat badge files?"),
                               ("milestone_badges", "Enable milestone badge files?")):
-            cfg[key] = False
+            cfg[key] = kept.get(key) is True
             if not self.args.yes:
                 cfg[key] = self.ask(f"  {question} [y/N]: ").lower() in ("y", "yes")
 

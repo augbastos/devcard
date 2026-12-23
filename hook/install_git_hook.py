@@ -9,8 +9,9 @@ Each <path> may be a repository or a folder containing repositories (scanned
 one level deep, plus the folder itself). Paths containing spaces are fine —
 each one is a separate argument.
 
-The hook line is APPENDED to an existing post-commit hook, so husky and friends
-keep working. Running the installer twice is a no-op, and running it from a new
+The hook line is ADDED to an existing post-commit hook, right below the shebang
+(or below the line that loads husky.sh): husky and friends keep working, and an
+`exit 0` or `exec` further down cannot skip it. Running the installer twice is a no-op, and running it from a new
 place (a moved clone, a new Python) repoints the line. A hook that is not a
 POSIX shell script is never modified: the installer reports it and prints the
 line to add by hand, because appending `sh` to a Python or Ruby hook would
@@ -30,7 +31,9 @@ import sys
 HOOK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "devcard_git_hook.py")
 MARKER = "# devcard-hook"
 # The command `hook_line` writes, or wrote in an earlier version, wherever it sits in its line.
-OUR_COMMAND = re.compile(r'"[^"\n]+"(?: -S)? "[^"\n]*devcard_git_hook\.py" >/dev/null 2>&1 &  ' + re.escape(MARKER))
+OUR_COMMAND = re.compile(
+    r'"[^"\n]+"(?: -S)? "[^"\n]*devcard_git_hook\.py" >/dev/null 2>&1 &(?=\)?  ' + re.escape(MARKER) + ")")
+LOADS_HUSKY = re.compile(r"^[^#\n]*(?:\.|source)[ \t].*_/husky\.sh.*", re.MULTILINE)
 SHELL_SHEBANGS = ("sh", "bash", "dash", "zsh", "ksh", "ash")
 
 
@@ -43,15 +46,20 @@ def _git(cwd, *args):
         return None
 
 
-def hook_line():
-    """The line appended to a post-commit hook.
+def _command():
+    """The command inside the line.
 
     Backgrounded (`&`) and silenced so a commit never waits on, or is disturbed
     by, devcard. `-S` skips `site` import, which is most of a cold Python start.
     """
     python = sys.executable.replace("\\", "/")
     script = HOOK_SCRIPT.replace("\\", "/")
-    return f'"{python}" -S "{script}" >/dev/null 2>&1 &  {MARKER}\n'
+    return f'"{python}" -S "{script}" >/dev/null 2>&1 &'
+
+
+def hook_line():
+    """The line added to a post-commit hook, in a subshell so a `wait` in the user's hook ignores it."""
+    return f"({_command()})  {MARKER}\n"
 
 
 def repo_root(path):
@@ -136,8 +144,20 @@ def _write_executable(path, content):
         pass  # Windows has no execute bit; git runs the hook regardless
 
 
+def _with_line_first(content):
+    """`content` with the devcard line right below the shebang.
+
+    husky 5 to 8 load a husky.sh that runs the whole hook a second time, so
+    there the line goes below that one: above it, each commit would count twice.
+    """
+    top = LOADS_HUSKY.search(content) or re.match("#!.*", content)
+    if not top:
+        return hook_line() + content
+    return content[:top.end()] + "\n" + hook_line() + content[top.end() + 1:]
+
+
 def install_into(hook_path):
-    """Append the devcard line, or repoint the one already there. Returns a short status string."""
+    """Add the devcard line, or repoint the one already there. Returns a short status string."""
     status = "installed"
     if os.path.exists(hook_path):
         try:
@@ -146,18 +166,18 @@ def install_into(hook_path):
         except OSError as exc:
             return f"unreadable ({exc.strerror})"
         if MARKER in content:
-            repointed = OUR_COMMAND.sub(lambda _match: hook_line().rstrip("\n"), content)
-            if repointed == content or not shebang_is_shell(content):
+            if not shebang_is_shell(content):
+                return "already installed"
+            repointed = OUR_COMMAND.sub(lambda _match: _command(), content)
+            if repointed == content:
                 return "already installed"
             content, status = repointed, "updated"
         elif not shebang_is_shell(content):
             return "skipped (not a shell hook)"
         else:
-            if not content.endswith("\n"):
-                content += "\n"
-            content += hook_line()
+            content = _with_line_first(content)
     else:
-        content = "#!/bin/sh\n" + hook_line()
+        content = _with_line_first("#!/bin/sh\n")
 
     try:
         _write_executable(hook_path, content)

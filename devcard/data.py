@@ -27,6 +27,7 @@ from . import config
 
 AGGREGATE_FORMAT = 1
 MIN_TIMESTAMP = 1577836800  # 2020-01-01 UTC
+MAX_TIMESTAMP = 4102444800  # 2100-01-01 UTC
 LANGUAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _+#.()\-]{0,31}\Z")
 HEAT_WEEKS = 16
 # Days of `days` worth keeping in an aggregate: the heatmap window plus a
