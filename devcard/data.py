@@ -157,6 +157,16 @@ def aggregate(conn, now, tz=None, repo_count=0, consent=None, repo_count_private
     ):
         day = to_day(bucket)
         days[day] = days.get(day, 0) + int(lines)
+    # A streak can be older than the window. Its earlier days go out without a line
+    # count: the streak shown on the card already says they were active.
+    older = {to_day(bucket) for (bucket,) in conn.execute(
+        "SELECT DISTINCT (ts / 900) * 900 FROM events WHERE ts < ?", (int(now) - KEEP_DAYS * 86400,))}
+    cursor = to_day(int(now))
+    if cursor not in days:
+        cursor = _shift(cursor, -1)
+    while cursor in days or cursor in older:
+        days.setdefault(cursor, 0)
+        cursor = _shift(cursor, -1)
     total_bytes, events, first_ts, lines = conn.execute(
         "SELECT COALESCE(SUM(bytes_added), 0), COUNT(*), MIN(ts), COALESCE(SUM(lines_added), 0) FROM events"
     ).fetchone()
@@ -381,12 +391,13 @@ def _percentile(sorted_asc, p):
 
 
 def build_heatmap(day_lines, today, locale):
-    """The 16-week grid ending on the week containing `today`, and the streak."""
+    """The 16-week grid ending on the week containing `today`, and the streak over all of `day_lines`."""
     today_idx = date.fromisoformat(today).weekday()  # Monday = 0
     grid_end = _shift(today, 6 - today_idx)
     grid_start = _shift(grid_end, -(HEAT_WEEKS * 7 - 1))
 
-    active = sorted(v for v in day_lines.values() if v > 0)
+    heat_cutoff = _shift(today, -(HEAT_WEEKS * 7 + 2))
+    active = sorted(v for day, v in day_lines.items() if v > 0 and day >= heat_cutoff)
     p90 = max(1, _percentile(active, 0.9))
     months = MONTHS.get(locale, MONTHS["en"])
 
@@ -425,10 +436,8 @@ def card_data(merged, github_user, now, locale="en", tz=None, avatar=None, badge
     )
     languages = [LanguageSlice(name, lines) for name, lines in rows]
     counts = merged.get("event_types", {})
-    heat_cutoff = to_day(int(now) - (HEAT_WEEKS * 7 + 2) * 86400)
-    day_lines = {day: lines for day, lines in merged.get("days", {}).items() if day >= heat_cutoff}
-    weeks, marks, streak = build_heatmap(day_lines, to_day(int(now)), locale)
     today = to_day(int(now))
+    weeks, marks, streak = build_heatmap(merged.get("days", {}), today, locale)
     published_cutoff = to_day(int(now) - KEEP_DAYS * 86400)
     longest, run, previous = 0, 0, None
     for day, lines in sorted(merged.get("days", {}).items()):

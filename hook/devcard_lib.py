@@ -197,7 +197,8 @@ EXT_LANGUAGE = {
     ".sql": "SQL", ".md": "Markdown", ".mdx": "Markdown", ".json": "JSON",
     ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML", ".sh": "Shell", ".bash": "Shell",
     ".go": "Go", ".java": "Java", ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++",
-    ".rb": "Ruby", ".php": "PHP",
+    ".rb": "Ruby", ".php": "PHP", ".cs": "C#", ".kt": "Kotlin", ".kts": "Kotlin",
+    ".swift": "Swift", ".vue": "Vue", ".lua": "Lua",
 }
 
 

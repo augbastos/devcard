@@ -67,6 +67,12 @@ class TestLanguageForPath(unittest.TestCase):
     def test_known_extension(self):
         self.assertEqual(lib.language_for_path("foo/bar.py"), "Python")
 
+    def test_csharp_kotlin_swift_vue_and_lua(self):
+        for name, language in (("App.cs", "C#"), ("Main.kt", "Kotlin"), ("build.gradle.kts", "Kotlin"),
+                               ("View.swift", "Swift"), ("Card.vue", "Vue"), ("init.lua", "Lua")):
+            with self.subTest(name=name):
+                self.assertEqual(lib.language_for_path("src/" + name), language)
+
     def test_unknown_extension(self):
         self.assertIsNone(lib.language_for_path("foo/bar.exe"))
 
