@@ -58,7 +58,8 @@ The oldest supported Python is `MIN_PYTHON` in `devcard/cli.py`. A test fails if
 | `CI` | `Lint` | Ruff correctness rules and bugbear. |
 | `CI` | `Secrets scan` | Gitleaks over the whole history. |
 | `CI` | `Dependency review` | Rejects PR dependencies with known vulnerabilities of moderate severity or higher. |
-| `CI` | `CI passed` | Requires every CI job to succeed. Only Safety and Dependency review may skip outside pull requests. |
+| `CI` | `Owner approval` | Runs only when Safety leaves the change to the owner. |
+| `CI` | `CI passed` | Requires every CI job to succeed. Only Safety and Dependency review may skip outside pull requests, and Owner approval when nobody asks for it. |
 | `CodeQL` | `codeql (actions)`, `codeql (javascript-typescript)`, `codeql (python)` | Static analysis, kept in a separate workflow. |
 
 Configure required checks as **`Safety` and `CI passed`** after the new checks
@@ -69,8 +70,10 @@ The weekly security schedule is preserved.
 Safety executes the base revision's `.github/scripts/safety.sh`. The initial
 migration uses the PR copy only when the base has no script yet. Changes to
 the script, `.github/safety-critical.txt` or `.github/workflows/ci.yml` require
-owner review. Optional critical-path rules are read from the base revision;
-API failures fail the check.
+owner review: once the other jobs pass, `Owner approval` waits in the
+`owner-approval` environment, and `CI passed` waits for it. A Dependabot update
+that only moves actions to official release commits does not wait. Optional
+critical-path rules are read from the base revision; API failures fail the check.
 
 How the workflows are kept safe:
 
