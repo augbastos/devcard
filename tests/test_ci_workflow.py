@@ -69,6 +69,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('    outputs:\n      needs_owner: ${{ steps.policy.outputs.needs_owner }}\n', safety)
         self.assertIn('      - name: Check secrets and critical effects\n        id: policy\n', safety)
         self.assertIn('      actions: read', safety)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertIn('  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n', workflow)
         self.assertIn('if: always()', jobs['ci-passed'])
         # No status function in this `if`, so the approval is asked for only when every other job succeeded.
         self.assertIn("\n    if: needs.safety.outputs.needs_owner == 'true'\n", jobs['owner-approval'])
@@ -143,6 +145,7 @@ class SafetyTests(unittest.TestCase):
                       merge-base) printf '%040d\\n' 0 | tr 0 c ;;
                       show) cat "${2/://}" ;;
                       ls-remote)
+                        [ "$TAGS" != unreachable ] || exit 128
                         while read -r url ref sha; do
                           if [ "$url" = "$2" ] && { [ "$ref" = "$3" ] || [ "$ref" = "$4" ]; }; then
                             printf '%s\\t%s\\n' "$sha" "$ref"
@@ -153,6 +156,7 @@ class SafetyTests(unittest.TestCase):
                 ''',
                 'gh': '''
                     case "$*" in
+                      *"$FAILS"*) exit 1 ;;
                       *'/files?'*) printf '%s\\n' "$CHANGED_FILES" ;;
                       *'/pulls/'*) printf '%s\\n' "$PR_AUTHOR" ;;
                       *'/environments/owner-approval'*) printf '%s\\n' "$ENV_RULES" ;;
@@ -175,7 +179,7 @@ class SafetyTests(unittest.TestCase):
                        REPO='test/repo', PR='123', BASE='a' * 40, COMMITS='3',
                        FAKE_GITLEAKS=(fake / 'gitleaks').as_posix(),
                        SCAN_ARGS=(root / 'scan-args').as_posix(), CHANGED_FILES='docs/test.md',
-                       BASE_ENTRIES='scripts\nworkflows', BASE_RULES='', PR_AUTHOR='someone', TAGS='',
+                       BASE_ENTRIES='scripts\nworkflows', BASE_RULES='', PR_AUTHOR='someone', TAGS='', FAILS='nothing',
                        ENV_RULES='required_reviewers', GITHUB_OUTPUT=(root / 'output').as_posix())
             env.update(changes)
             # Resolve inside Bash so Windows drive colons never split the mock PATH.
@@ -226,7 +230,8 @@ class SafetyTests(unittest.TestCase):
             self.assertIn('needs owner:', output)
             self.assertEqual(self.answer, 'needs_owner=true\n')
             # Red, not waiting: a leaked secret, or no reviewer to wait for.
-            for changes in (dict(SCAN_STATUS='1'), dict(ENV_RULES='')):
+            for changes in (dict(SCAN_STATUS='1'), dict(ENV_RULES=''), dict(ENV_RULES='wait_timer'),
+                            dict(FAILS='/environments/'), dict(FAILS='/files?'), dict(FAILS='/pulls/123 ')):
                 code, output, _ = self.run_policy(CHANGED_FILES=path, **changes)
                 self.assertEqual((code, self.answer), (1, ''), output)
 
@@ -245,11 +250,15 @@ class SafetyTests(unittest.TestCase):
             with self.subTest(after=after):
                 code, output, _ = self.run_policy(CHANGED_FILES=self.CI, after=after)
                 self.assertEqual((code, self.answer), (1, ''), output)
-                self.assertIn('changes how the approval itself works', output)
-        # One more job, another action version, or a branch older than the approval only waits.
-        more = self.WORKFLOW.replace('    needs: [safety, ', '    needs: [safety, new-job, ')
-        old = {self.CI: self.WORKFLOW.split('  # Keep the next two jobs last')[0]}
-        for before, after in ((None, {self.CI: more}), (old, {self.CI: old[self.CI] + '# more\n'}),
+                self.assertIn('changes how the approval works', output)
+        # Another job anywhere, another action version, or a branch older than the approval only waits.
+        job = '  e2e_2:\n    runs-on: ubuntu-latest\n    steps:\n      - run: test\n\n'
+        after_safety, before_owner = re.search(r'\n  safety:\n.*?\n(?=  [a-z])', self.WORKFLOW, re.S)[0], '  owner-approval:\n'
+        old = {self.CI: self.WORKFLOW.split(before_owner)[0]}
+        for before, after in ((None, head(after_safety, after_safety + '  # A comment.\n' + job)), (None, head(before_owner, job + before_owner)),
+                              (None, {self.CI: self.WORKFLOW + '\n' + job}), (None, head(', owner-approval]', ', owner-approval, e2e_2]')),
+                              (None, {self.CI: self.WORKFLOW.replace('[safety, ', '[e2e_2, safety, ')}),
+                              (old, {self.CI: old[self.CI] + job}),
                               (None, {self.CI: re.sub(r'@[0-9a-f]{40} # v\S+', '@' + 'd' * 40 + ' # v9', self.WORKFLOW)})):
             code, output, _ = self.run_policy(CHANGED_FILES=self.CI, before=before, after=after)
             self.assertEqual((code, self.answer), (0, 'needs_owner=true\n'), output)
@@ -262,10 +271,16 @@ class SafetyTests(unittest.TestCase):
         repo = 'https://github.com/actions/checkout refs/'
         tags = (f'{repo}tags/v7.2.0 {9:040d}\n{repo}tags/v7.2.0^{{}} {2:040d}\n'  # annotated: the commit is the peeled line
                 f'{repo}tags/v7.0.0 {3:040d}\n{repo}heads/v8 {2:040d}\n'
-                f'https://github.com/someone/checkout refs/tags/v7.2.0 {2:040d}')
+                f'https://github.com/someone/checkout refs/tags/v7.2.0 {2:040d}\n'
+                f'https://github.com/actions/cache refs/tags/v10.0.0 {5:040d}\nhttps://github.com/actions/cache refs/tags/v4.9 {6:040d}')
+        def cache(pin):
+            return {self.CI: ci(good)[self.CI].replace(f'{4:040d}  # v5', pin)}
         good = f'actions/checkout@{2:040d} # v7.2.0'
         for after, changes, owner in (
                 (ci(good), {}, 'false'),
+                (cache(f'{5:040d}  # v10.0.0'), {}, 'false'),
+                (cache(f'{6:040d}  # v4.9'), {}, 'true'),
+                (cache(f'{7:040d}  # v10.0.0'), {}, 'true'),
                 (ci(good), dict(PR_AUTHOR='someone'), 'true'),
                 (ci(good), dict(CHANGED_FILES=self.CI + '\n.github/scripts/safety.sh'), 'true'),
                 (ci(good), dict(TAGS=''), 'true'),
@@ -283,24 +298,39 @@ class SafetyTests(unittest.TestCase):
                 code, output, _ = self.run_policy(before=ci(), after=after, **{
                     **dict(CHANGED_FILES=self.CI, PR_AUTHOR='dependabot[bot]', TAGS=tags), **changes})
                 self.assertEqual((code, self.answer), (0, f'needs_owner={owner}\n'), output)
+        code, output, _ = self.run_policy(before=ci(), after=ci(good), CHANGED_FILES=self.CI, PR_AUTHOR='dependabot[bot]',
+                                          TAGS='unreachable')
+        self.assertEqual((code, self.answer), (1, ''), output)
 
     def test_dependabot_changes_to_ci_are_never_armed(self):
         workflow = (ROOT / '.github/workflows/dependabot-automerge.yml').read_text()
-        step = textwrap.dedent(workflow.split('        run: |\n', 1)[1].split('        env:\n', 1)[0])
+        self.assertIn('\non: pull_request\n', workflow)
+        self.assertIn("\n    if: github.event.pull_request.user.login == 'dependabot[bot]'\n", workflow)
+        step = textwrap.dedent(workflow.split('      - run: |\n', 1)[1].split('        env:\n', 1)[0])
         fake = """gh() {
           case "$*" in
+            *"$FAILS"*) return 1 ;;
             *--name-only*) printf '%s\\n' "$FILES" ;;
             *autoMergeRequest*) printf '%s\\n' "$ARMED" ;;
             *) echo "$*" ;;
           esac
         }
         """
-        for files, armed, expected in (('README.md', '', 'pr merge --auto --squash url\n'),
-                                       ('README.md\n' + self.CI, '', ''),
-                                       ('README.md\n' + self.CI, '{}', 'pr merge --disable-auto url\n')):
-            result = subprocess.run([BASH, '-e'], input=fake + step, env=dict(os.environ, FILES=files, ARMED=armed, PR_URL='url'),
-                                    capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
-            self.assertEqual((result.returncode, result.stdout), (0, expected), result.stderr)
+        arm, disarm, both = 'pr merge --auto --squash url\n', 'pr merge --disable-auto url\n', 'README.md\n' + self.CI
+        for files, armed, more, expected in (
+                ('README.md', '', {}, (0, arm)), (both, '', {}, (0, '')), (both, '{}', {}, (0, disarm)),
+                # A person's push to the branch: the update type is unknown and nothing new is armed.
+                (both, '{}', dict(GITHUB_ACTOR='someone', UPDATE=''), (0, disarm)),
+                ('README.md', '{}', dict(GITHUB_ACTOR='someone', UPDATE=''), (0, '')),
+                ('README.md', '', dict(UPDATE='version-update:semver-major'), (0, '')),
+                ('README.md', '{}', dict(UPDATE='version-update:semver-major'), (0, disarm)),
+                (both, '{}', dict(FAILS='--name-only'), (1, '')), (both, '{}', dict(FAILS='autoMergeRequest'), (1, ''))):
+            with self.subTest(files=files, armed=armed, more=more):
+                env = dict(os.environ, FILES=files, ARMED=armed, PR_URL='url', FAILS='nothing', GITHUB_ACTOR='dependabot[bot]',
+                           UPDATE='version-update:semver-minor') | more
+                result = subprocess.run([BASH, '-e'], input=fake + step, env=env, capture_output=True, text=True,
+                                        timeout=15, creationflags=NO_WINDOW)
+                self.assertEqual((result.returncode, result.stdout), expected, result.stderr)
 
     def test_base_rules_apply_to_all_pages_and_rename_sources(self):
         code, output, _ = self.run_policy(
