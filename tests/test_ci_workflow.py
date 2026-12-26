@@ -35,7 +35,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(set(needs.split(', ')), expected)
         self.assertEqual(re.findall(r'^    name: (.+)$', workflow, re.M), [
             'Safety', 'Secrets scan', 'Dependency review',
-            "Hooks (${{ matrix.os == 'ubuntu' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python-version }})",
+            "Hooks (${{ matrix.os == 'ubuntu' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python-version }}"
+            "${{ matrix.os == 'windows' && format(', part {0} of 3', matrix.part) || '' }})",
             'Lint', 'Package (pipx)', 'CI passed'])
         for job in jobs.values():
             self.assertIn('timeout-minutes:', job)
@@ -44,7 +45,11 @@ class WorkflowTests(unittest.TestCase):
                 self.assertRegex(line, r'uses: (actions/[\w-]+@[0-9a-f]{40} # v[\d.]+|docker://\S+@sha256:[0-9a-f]{64})$')
         self.assertIn('os: [ubuntu, windows]', jobs['hook'])
         self.assertIn('python-version: ["3.11", "3.14"]', jobs['hook'])
-        self.assertIn('python scripts/run_tests.py', jobs['hook'])
+        # The three parts on Windows and the single one on Ubuntu cover the whole suite.
+        self.assertIn('part: [1, 2, 3]', jobs['hook'])
+        self.assertIn('          - {os: ubuntu, part: 2}\n          - {os: ubuntu, part: 3}\n    steps:', jobs['hook'])
+        self.assertIn("python scripts/run_tests.py --part ${{ matrix.part }}/${{ matrix.os == 'windows' && 3 || 1 }}",
+                      jobs['hook'])
         self.assertIn('cache-dependency-path: .github/requirements-ci.txt', jobs['hook'])
         self.assertIn('fetch-depth: 0', jobs['secrets'])
         self.assertIn('fail-on-severity: moderate', jobs['dependencies'])

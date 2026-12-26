@@ -2,6 +2,7 @@
 import contextlib
 import io
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -36,10 +37,29 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(code, int("sentinel" in source))
                     self.assertIn("test_pass.py:", output.getvalue())
                     self.assertIn("test_fail.py:", output.getvalue())
-                    self.assertIn("2 modules in", output.getvalue())
+                    self.assertIn("2 test processes in", output.getvalue())
+
+    def test_the_parts_of_a_sliced_module_run_every_test_once_and_keep_its_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests" / "__init__.py").touch()
+            (root / "tests" / "test_big.py").write_text(
+                "import unittest\nclass Test(unittest.TestCase):\n"
+                + "".join(f"    def test_{n}(self): self.assertNotEqual({n}, 4)\n" for n in range(7)),
+                encoding="utf-8")
+            output, codes = io.StringIO(), []
+            with mock.patch.object(run_tests, "ROOT", root), \
+                    mock.patch.object(run_tests, "SLICE_BYTES", 100), \
+                    contextlib.redirect_stdout(output):
+                for part in ("1/3", "2/3", "3/3"):
+                    codes.append(run_tests.main(["--jobs", "2", "--part", part]))
+        ran = re.findall(r"^test_(\d) .*\.\.\. (ok|FAIL)$", output.getvalue(), re.M)
+        self.assertEqual(sorted(ran), [(str(n), "FAIL" if n == 4 else "ok") for n in range(7)])
+        self.assertEqual(sorted(codes), [0, 0, 1])
 
     def test_launch_error_fails_without_abandoning_other_modules(self):
-        with mock.patch.object(run_tests, "run_module", side_effect=OSError("launch failed")) as run, \
+        with mock.patch.object(run_tests, "run_slice", side_effect=OSError("launch failed")) as run, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(run_tests.main(["--jobs", "2"]), 1)
         self.assertGreater(run.call_count, 1)
@@ -48,7 +68,7 @@ class RunnerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(run_tests, "ROOT", Path(tmp)), \
                 contextlib.redirect_stderr(io.StringIO()):
-            for args in (["--jobs", "0"], ["--jobs", "-1"], []):
+            for args in (["--jobs", "0"], ["--jobs", "-1"], ["--part", "0/3"], ["--part", "4/3"], ["--part", "x"], []):
                 with self.subTest(args=args), self.assertRaises(SystemExit) as error:
                     run_tests.main(args)
                 self.assertEqual(error.exception.code, 2)

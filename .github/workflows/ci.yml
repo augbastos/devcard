@@ -111,10 +111,10 @@ jobs:
           fail-on-severity: moderate
 
   hook:
-    name: Hooks (${{ matrix.os == 'ubuntu' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python-version }})
+    name: Hooks (${{ matrix.os == 'ubuntu' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python-version }}${{ matrix.os == 'windows' && format(', part {0} of 3', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}-latest
-    # About twice the recent slowest Windows job; Linux finishes much sooner.
-    timeout-minutes: 9
+    # Several times the usual slowest Windows job; Linux finishes much sooner.
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +124,11 @@ jobs:
         # and drive letters.
         os: [ubuntu, windows]
         python-version: ["3.11", "3.14"]
+        # Starting git is slow on Windows, so its suite is shared by three machines.
+        part: [1, 2, 3]
+        exclude:
+          - {os: ubuntu, part: 2}
+          - {os: ubuntu, part: 3}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,9 +158,9 @@ jobs:
         # The Python renderer against the golden SVGs, render/publish against
         # temporary local bare repositories, `devcard init`, and a git hook
         # process publishing on its own. No network.
-        # Each module gets a process: mocks, temporary repositories/databases
-        # and ephemeral HTTP ports stay isolated. No extra matrix jobs.
-        run: python scripts/run_tests.py
+        # Each module gets its own processes: mocks, temporary repositories/databases
+        # and ephemeral HTTP ports stay isolated.
+        run: python scripts/run_tests.py --part ${{ matrix.part }}/${{ matrix.os == 'windows' && 3 || 1 }}
 
   python-lint:
     name: Lint

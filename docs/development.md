@@ -14,12 +14,14 @@ devcard is standard library only, so there is nothing to install for it
 `python -m devcard ...` runs the command line from a checkout.
 
 CI runs the Python modules in separate processes, up to the CPU count in the
-same job. Each module keeps its existing fixtures and assertions; temporary
+same job. The runner cuts a large module into slices, each in its own process, and on
+Windows, where starting git is slow, three jobs share the suite (`--part 1/3` to
+`--part 3/3`). Each module keeps its existing fixtures and assertions; temporary
 repositories and databases are independent, HTTP tests use ephemeral ports,
 and process-local mocks cannot leak into another module. The runner prints
-per-module elapsed time and fails if any module fails or cannot start. Use
+per-process elapsed time and fails if any process fails or cannot start. Use
 `python scripts/run_tests.py --jobs 1` for a sequential timing comparison.
-The OS/runtime matrix stays unchanged; `CI passed` aggregates all CI jobs. Dependency
+`CI passed` aggregates all CI jobs. Dependency
 caches use the pinned CI requirements; only
 superseded pull-request runs are cancelled.
 
@@ -51,7 +53,7 @@ The oldest supported Python is `MIN_PYTHON` in `devcard/cli.py`. A test fails if
 | Workflow | Check | Why it exists |
 |---|---|---|
 | `CI` | `Safety` | Scans PR commits and checks critical paths using the base revision's policy. |
-| `CI` | `Hooks (Ubuntu, Python 3.11)`, `Hooks (Ubuntu, Python 3.14)`, `Hooks (Windows, Python 3.11)`, `Hooks (Windows, Python 3.14)` | Hook, installer and package suites across the supported matrix. |
+| `CI` | `Hooks (Ubuntu, Python 3.11)`, `Hooks (Ubuntu, Python 3.14)`, `Hooks (Windows, Python 3.11, part 1 of 3)` and the other Windows parts for 3.11 and 3.14 | Hook, installer and package suites across the supported matrix. |
 | `CI` | `Package (pipx)` | Installs the package, renders a card and imports the hook modules with `python -S`. |
 | `CI` | `Lint` | Ruff correctness rules and bugbear. |
 | `CI` | `Secrets scan` | Gitleaks over the whole history. |
