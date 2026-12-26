@@ -32,6 +32,11 @@ What "public API" means for devcard, since it is not a library:
   the repository and install again.
 - Claude mode no longer counts an extra line for text that ends in a newline.
   Lines already recorded are not recounted.
+- C#, Kotlin, Swift, Vue and Lua files are now counted. Earlier work in them is
+  not added.
+- The day streak no longer stops at about 115 days. When a machine's own streak is
+  older than the 126 published days, its earlier dates are published too, without
+  line counts.
 - The customization guide no longer mentions an `--all-langs` option that the
   command line never had.
 

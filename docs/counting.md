@@ -15,7 +15,8 @@ devcard init --mode git --git-folder <folder>
 **`git` mode** reads `git diff --numstat` per commit, so a line is a real net
 change. One caveat: `git commit --amend` fires `post-commit` again, and the
 amended commit's whole diff is read a second time, so an amend-heavy workflow
-over-reports. The same class of gap as squash merges, below.
+over-reports. `git rebase` and `git cherry-pick` fire it for the commits they
+copy, with the same effect. The same class of gap as squash merges, below.
 
 **`claude` mode** counts written output — an edit counts the region it replaced,
 a write counts the file. That is why the card says *lines written* rather than
@@ -149,7 +150,9 @@ Each machine publishes its own totals as `machines/<source_id>.json` on the
 `devcard-data` branch and renders the card from every machine's file: lines,
 languages, events, bytes and lines per day are summed; the repository count is
 the largest any machine reports (they all read the same GitHub account), not
-the sum. Days are each machine's own local days. See
+the sum. Days are each machine's own local days. A streak can combine days from
+several machines within the last 126 days. Its older part comes from one machine's
+own unbroken streak, so a streak shared between machines stops at about 127 days. See
 [the serverless card](serverless.md#several-machines).
 
 ## Event identity

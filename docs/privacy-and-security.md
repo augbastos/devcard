@@ -85,7 +85,7 @@ by hash for a while, so treat anything published as published.
 | `languages` | `{"Python": 61234}` | Lines added per language, all time |
 | `language_percentages` | `{"Python": 75.0}` | Used instead of absolute counts when only languages are granted |
 | `event_types` | `{"edit": 812, "commit": 95}` | Count per event type, all time |
-| `days` | `{"2025-10-09": 412}` | Lines added per day, the last 126 days, in that machine's timezone |
+| `days` | `{"2025-10-09": 412}` | Lines added per day, the last 126 days, in that machine's timezone. If the machine's own streak is older than that when it publishes, the streak's earlier dates are listed with `0`, and stay until it publishes again |
 | `lines`, `bytes`, `events` | `61234`, `4182230`, `1043` | Totals |
 | `first_ts` | `1741000000` | Time of the machine's first recorded event |
 | `repo_count` | `37` | One integer, as below |

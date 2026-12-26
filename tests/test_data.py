@@ -88,6 +88,23 @@ class AggregateTest(TempDirTest):
         self.assertEqual(result["days"], {"2025-10-08": 0})
         self.assertEqual(result["repo_count"], 4)
 
+    def test_a_streak_older_than_the_window_is_counted_in_full(self):
+        def worked(*days_ago):
+            return [{"ts": NOW - n * 86400, "language": "C#", "lines_added": 2, "event_type": "edit"} for n in days_ago]
+
+        result = self.aggregate(worked(*range(200), 205))
+        merged = data.merge([result], now=NOW)
+        self.assertEqual(data.card_data(merged, "octo-cat", NOW, tz="UTC").streak, 200)
+        # Its earlier dates carry no line count, and days outside the streak stay home.
+        self.assertEqual(len(result["days"]), 200)
+        self.assertEqual(sum(result["days"].values()), 2 * (data.KEEP_DAYS + 1))
+        self.assertEqual(min(result["days"].items()), ("2025-03-24", 0))
+
+        os.remove(os.path.join(self.tmp, "events.db"))
+        broken = self.aggregate(worked(*range(3), *range(5, 200)))
+        self.assertEqual(data.card_data(data.merge([broken], now=NOW), "octo-cat", NOW, tz="UTC").streak, 3)
+        self.assertNotIn(0, broken["days"].values())
+
     def test_days_follow_the_configured_zone(self):
         # 23:30 UTC on 2025-10-08 is already the 9th in Tokyo.
         ts = 1759966200

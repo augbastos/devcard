@@ -15,7 +15,8 @@ LANGUAGE_COLORS = {
     "CSS": "#563d7c", "Rust": "#dea584", "PowerShell": "#012456", "SQL": "#336790",
     "Markdown": "#083fa1", "JSON": "#292929", "YAML": "#cb171e", "TOML": "#9c4221",
     "Shell": "#89e051", "Go": "#00add8", "Java": "#b07219", "C": "#555555", "C++": "#f34b7d",
-    "Ruby": "#701516", "PHP": "#4f5d95",
+    "Ruby": "#701516", "PHP": "#4f5d95", "C#": "#178600", "Kotlin": "#a97bff",
+    "Swift": "#f05138", "Vue": "#41b883", "Lua": "#000080",
 }
 NEUTRAL_LANGUAGE_COLOR = "#8b93a3"
 MODEL_COLORS = {

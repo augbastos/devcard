@@ -19,6 +19,9 @@ to-do list.
 - **`git commit --amend` double-counts** in `git` mode: `post-commit` runs
   again and the amended commit's whole diff is read a second time. `claude`
   mode does filter it.
+- **`git rebase` and `git cherry-pick` double-count** in `git` mode when the
+  commits they copy were captured on the same machine: `post-commit` runs again
+  for each copy. `git rebase --apply` does not run it.
 - **A client that commits without invoking git never fires the hook.** `git`
   mode hooks git's own `post-commit`, so a GUI built on libgit2 commits
   silently and the card stays flat.
