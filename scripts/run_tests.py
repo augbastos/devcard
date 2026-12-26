@@ -12,7 +12,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SLICE_BYTES = 8_000  # source size per slice, a rough stand-in for running time
+SLICE_BYTES = 4_000  # source size per slice, a rough stand-in for running time
 
 # Every slice discovers the whole module and keeps each count-th test, so the slices
 # together hold every test exactly once. A module that does not import fails in slice 0.
