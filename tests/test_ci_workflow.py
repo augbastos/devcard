@@ -243,6 +243,7 @@ class SafetyTests(unittest.TestCase):
         wait = '    environment:\n      name: owner-approval\n'
         for after in (head(wait, '    environment:\n      # name: owner-approval\n'), head(wait, wait.replace('environment', 'env')),
                       head(wait, wait.replace('approval', 'approval-x')), head(', owner-approval]', ']'),
+                      head(', owner-approval]', ']  # was [safety, owner-approval]'),
                       head('    if: always()\n', '    if: false\n'), head('        id: policy\n', ''),
                       head("needs_owner == 'true'", "needs_owner == 'true' && false"),
                       head('$needs.safety.outputs.needs_owner != "true"', 'true'),
@@ -256,7 +257,8 @@ class SafetyTests(unittest.TestCase):
         after_safety, before_owner = re.search(r'\n  safety:\n.*?\n(?=  [a-z])', self.WORKFLOW, re.S)[0], '  owner-approval:\n'
         old = {self.CI: self.WORKFLOW.split(before_owner)[0]}
         for before, after in ((None, head(after_safety, after_safety + '  # A comment.\n' + job)), (None, head(before_owner, job + before_owner)),
-                              (None, {self.CI: self.WORKFLOW + '\n' + job}), (None, head(', owner-approval]', ', owner-approval, e2e_2]')),
+                              (None, {self.CI: self.WORKFLOW + '\n' + job}), (None, head('    if: always()\n', '    # A comment.\n    if: always()\n')),
+                              (None, head(', owner-approval]', ', owner-approval, e2e_2]')),
                               (None, {self.CI: self.WORKFLOW.replace('[safety, ', '[e2e_2, safety, ')}),
                               (old, {self.CI: old[self.CI] + job}),
                               (None, {self.CI: re.sub(r'@[0-9a-f]{40} # v\S+', '@' + 'd' * 40 + ' # v9', self.WORKFLOW)})):
@@ -283,6 +285,7 @@ class SafetyTests(unittest.TestCase):
                 (cache(f'{7:040d}  # v10.0.0'), {}, 'true'),
                 (ci(good), dict(PR_AUTHOR='someone'), 'true'),
                 (ci(good), dict(CHANGED_FILES=self.CI + '\n.github/scripts/safety.sh'), 'true'),
+                ({**ci(good), 'safety.yml.txt': ci(good)[self.CI]}, dict(CHANGED_FILES=self.CI + '\nsafety.yml.txt'), 'true'),
                 (ci(good), dict(TAGS=''), 'true'),
                 (ci(f'actions/checkout@{9:040d} # v7.2.0'), {}, 'true'),  # the tag object, not its commit
                 (ci(f'actions/checkout@{3:040d} # v7.0.0'), {}, 'true'),  # an older release
@@ -295,7 +298,7 @@ class SafetyTests(unittest.TestCase):
                 (ci(good, more='++ x: true\n'), {}, 'true'),
                 ({self.CI: ci(good)[self.CI].replace('  b:\n    steps:\n', '')}, {}, 'true')):
             with self.subTest(after=after, changes=changes):
-                code, output, _ = self.run_policy(before=ci(), after=after, **{
+                code, output, _ = self.run_policy(before={**ci(), 'safety.yml.txt': ci()[self.CI]}, after=after, **{
                     **dict(CHANGED_FILES=self.CI, PR_AUTHOR='dependabot[bot]', TAGS=tags), **changes})
                 self.assertEqual((code, self.answer), (0, f'needs_owner={owner}\n'), output)
         code, output, _ = self.run_policy(before=ci(), after=ci(good), CHANGED_FILES=self.CI, PR_AUTHOR='dependabot[bot]',
